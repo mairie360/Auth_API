@@ -1,6 +1,8 @@
 //! Delivery of the session alerts queued in `session_security_alerts` (a refresh token used again
-//! queues one here; the business API queues the ones its front proxies report).
+//! queues one here; the business API queues the ones its front proxies report), and the alert an
+//! agent reads at sign-in.
 
+use crate::database::ids::id_to_sql;
 use mairie360_api_lib::database::db_interface::{ApiRequestDto, QueryParam};
 use serde::{Deserialize, Serialize};
 
@@ -125,6 +127,86 @@ impl ApiRequestDto for ActiveAdminEmailsQueryView {
          WHERE r.name = 'Admin' AND NOT COALESCE(u.is_archived, false) \
            AND u.status IS DISTINCT FROM 'suspended' \
          ORDER BY u.id"
+    }
+
+    fn query_params(&self) -> &[QueryParam] {
+        &self.params
+    }
+}
+
+/// An alert of a session as the agent sees it at sign-in.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+pub struct SecurityAlert {
+    #[schema(example = 12)]
+    pub id: i64,
+    /// `certain` or `possible`.
+    #[schema(example = "certain")]
+    pub level: String,
+    /// Address the session was used from.
+    #[schema(example = "203.0.113.7")]
+    pub ip_address: Option<String>,
+    /// User agent of that use, when the front sent it.
+    #[schema(example = "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")]
+    pub device_info: Option<String>,
+    /// When the use was reported (RFC 3339).
+    #[schema(example = "2026-11-23T08:12:00+00:00")]
+    pub created_at: String,
+}
+
+/// The latest alert of a user that the user has not acknowledged yet.
+#[derive(serde::Deserialize)]
+pub struct PendingSecurityAlertQueryView {
+    params: Vec<QueryParam>,
+}
+
+impl PendingSecurityAlertQueryView {
+    #[must_use]
+    pub fn new(user_id: u64) -> Self {
+        Self {
+            params: vec![QueryParam::I32(id_to_sql(user_id))],
+        }
+    }
+}
+
+impl ApiRequestDto for PendingSecurityAlertQueryView {
+    fn query_sql(&self) -> &'static str {
+        "SELECT row_to_json(t) FROM (\
+            SELECT id, level, host(ip_address) AS ip_address, device_info, created_at \
+            FROM session_security_alerts \
+            WHERE user_id = $1 AND acknowledged_at IS NULL \
+            ORDER BY created_at DESC, id DESC LIMIT 1\
+        ) t"
+    }
+
+    fn query_params(&self) -> &[QueryParam] {
+        &self.params
+    }
+}
+
+/// Marks an alert of the user as read; no row when it is not theirs, unknown or already read.
+#[derive(serde::Deserialize)]
+pub struct AcknowledgeSecurityAlertQueryView {
+    params: Vec<QueryParam>,
+}
+
+impl AcknowledgeSecurityAlertQueryView {
+    #[must_use]
+    pub fn new(user_id: u64, alert_id: u64) -> Self {
+        Self {
+            params: vec![
+                QueryParam::I32(id_to_sql(user_id)),
+                QueryParam::I64(i64::try_from(alert_id).unwrap_or(i64::MAX)),
+            ],
+        }
+    }
+}
+
+impl ApiRequestDto for AcknowledgeSecurityAlertQueryView {
+    fn query_sql(&self) -> &'static str {
+        "WITH acknowledged AS (\
+            UPDATE session_security_alerts SET acknowledged_at = now() \
+            WHERE user_id = $1 AND id = $2 AND acknowledged_at IS NULL RETURNING id\
+        ) SELECT to_json(id) FROM acknowledged"
     }
 
     fn query_params(&self) -> &[QueryParam] {

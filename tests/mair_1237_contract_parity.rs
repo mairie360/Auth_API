@@ -10,6 +10,15 @@ use auth_api::endpoints::swagger::ApiDoc;
 use serde_json::{Map, Value};
 use utoipa::OpenApi;
 
+/// Routes of the signed-in agent the Login front calls right after a sign-in (MAIR-1238).
+const AFTER_SIGN_IN_PATHS: [&str; 5] = [
+    "/api/v1/user/me/passkeys/",
+    "/api/v1/user/me/passkeys/options/",
+    "/api/v1/user/me/passkeys/{id}/",
+    "/api/v1/user/me/security-alert/",
+    "/api/v1/user/me/security-alert/{alertId}/acknowledge/",
+];
+
 const HTTP_METHODS: [&str; 8] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 ];
@@ -54,7 +63,7 @@ fn mair_1237_every_moved_operation_keeps_the_contract_it_had_in_core() {
             operations += 1;
         }
     }
-    assert_eq!(operations, 15, "the fixture lists every moved operation");
+    assert_eq!(operations, 20, "the fixture lists every moved operation");
     for (name, expected) in core["schemas"].as_object().unwrap() {
         assert_eq!(
             &published["components"]["schemas"][name], expected,
@@ -72,8 +81,11 @@ fn mair_1237_the_contract_holds_only_the_authentication_routes() {
             assert!(["/health", "/ready"].contains(&path.as_str()), "{path}");
             continue;
         }
+        let after_sign_in = AFTER_SIGN_IN_PATHS.contains(&path.as_str());
         assert!(
-            path.starts_with("/api/v1/auth/") || path == "/api/v1/sessions/refresh",
+            path.starts_with("/api/v1/auth/")
+                || path == "/api/v1/sessions/refresh"
+                || after_sign_in,
             "{path} is not an authentication route: it belongs to the business API"
         );
         for method in methods
@@ -86,6 +98,9 @@ fn mair_1237_the_contract_holds_only_the_authentication_routes() {
                 core["paths"][path].get(method).is_some(),
                 "{method} {path} is not in the contract Core published: add it to the fixture on purpose"
             );
+            if after_sign_in {
+                continue;
+            }
             // The routes that open a session cannot require one.
             assert!(
                 methods[method].get("security").is_none(),
@@ -93,6 +108,44 @@ fn mair_1237_the_contract_holds_only_the_authentication_routes() {
             );
         }
     }
+}
+
+/// MAIR-1238: the two screens the Login front shows right after a sign-in (passkey proposal,
+/// unusual-activity alert) are served here too, so that the front has a single upstream. They are
+/// the only operations behind the session JWT, and nothing else of `/user` is published.
+#[test]
+fn mair_1238_only_the_screens_shown_after_sign_in_require_the_session() {
+    let published = published();
+    let mut secured = Vec::new();
+    for (path, methods) in published["paths"].as_object().unwrap() {
+        for (method, operation) in methods.as_object().unwrap() {
+            if !HTTP_METHODS.contains(&method.as_str()) {
+                continue;
+            }
+            if let Some(security) = operation.get("security") {
+                assert_eq!(
+                    security,
+                    &serde_json::json!([{ "jwt": [] }]),
+                    "{method} {path}"
+                );
+                assert!(
+                    operation["responses"].get("401").is_some(),
+                    "{method} {path} documents the refusal of a missing or revoked session"
+                );
+                secured.push(format!("{method} {path}"));
+            }
+        }
+    }
+    assert_eq!(
+        secured,
+        [
+            "patch /api/v1/user/me/passkeys/{id}/",
+            "post /api/v1/user/me/passkeys/",
+            "post /api/v1/user/me/passkeys/options/",
+            "get /api/v1/user/me/security-alert/",
+            "post /api/v1/user/me/security-alert/{alertId}/acknowledge/",
+        ]
+    );
 }
 
 #[test]
