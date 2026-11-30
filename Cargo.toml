@@ -21,13 +21,13 @@ futures-util = "0.3"
 hmac = "0.13"
 # Trusted reverse proxies of `client_ip` (CIDR ranges).
 ipnet = "2.12"
-jsonwebtoken = { version = "11.0.0", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 # Only `lettre::Address`, to validate e-mail addresses (the e-mails themselves go through Resend).
 lettre = { version = "0.11", default-features = false }
 # Logs and OpenTelemetry traces (MAIR-503): `logging::telemetry` and its re-exports.
 # `tracing-actix`: `request_log`, the root span without the query string nor the error `Debug`
 # (MAIR-290).
-mairie360_api_lib = { version = "6.0.0", features = ["otel", "tracing-actix"] }
+mairie360_api_lib = { version = "7.0.0", features = ["otel", "tracing-actix"] }
 percent-encoding = "2.3"
 # Phone numbers validated against the numbering plan of their country (MAIR-480).
 phonenumber = "0.3.10"
@@ -50,7 +50,7 @@ uuid = { version = "1.0", features = ["v4", "v5", "serde"] }
 webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "preview-features"] }
 
 [dev-dependencies]
-mairie360_api_lib = { version = "6.0.0", features = ["test-utils"] }
+mairie360_api_lib = { version = "7.0.0", features = ["test-utils"] }
 # Same major as mairie360_api_lib: raw connection to read the TTL of the revocation keys in tests.
 redis = "1.0.3"
 # Redis enforcing the chart's ACL in tests (same version as mairie360_api_lib's test_setup).
