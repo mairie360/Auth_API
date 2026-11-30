@@ -32,7 +32,11 @@ const BASE_URL = (__ENV.BASE_URL || 'http://localhost:3007').replace(/\/+$/, '')
 // accounts, enrols their second factor and writes the policy, since the API under test only signs in.
 const CORE_URL = (__ENV.CORE_URL || 'http://localhost:3000').replace(/\/+$/, '');
 /** Whether `path` is served by the API under test; every other fixture goes to the business API. */
-const isOwnPath = (path) => path.startsWith('/api/v1/auth/') || path === '/api/v1/sessions/refresh';
+const isOwnPath = (path) =>
+  path.startsWith('/api/v1/auth/') ||
+  path === '/api/v1/sessions/refresh' ||
+  path.startsWith('/api/v1/user/me/passkeys/') ||
+  path.startsWith('/api/v1/user/me/security-alert/');
 const FAKE_RESEND_URL = (__ENV.FAKE_RESEND_URL || 'http://localhost:8025').replace(/\/+$/, '');
 
 // Admin JWT (sub=1, the Admin seeded by liquibase, role=admin) signed with the stack's random
@@ -234,6 +238,9 @@ const readHandlers = {
   // MAIR-680: the public keys of the session JWTs.
   'GET /api/v1/auth/jwks': ({ request }) =>
     check(request(), { 'jwks 200': (r) => r.status === 200 && Array.isArray(r.json('keys')) }),
+  // Unusual-activity alert of the Login screen (the static JWT's account has none).
+  'GET /api/v1/user/me/security-alert/': ({ request }) =>
+    check(request(), { 'no pending security alert 204': (r) => r.status === 204 }),
 };
 
 const writeHandlers = {
@@ -319,6 +326,17 @@ const writeHandlers = {
     check(res, { '2fa login 200': (r) => r.status === 200 && !!r.headers.Authorization && !!r.json('refresh_token') });
     deleteUser(p.account.id);
   },
+  // A possible stolen session closes it and queues an alert, which the next sign-in reads and acknowledges.
+  'POST /api/v1/user/me/security-alert/{alertId}/acknowledge/': ({ request }) => {
+    const account = activeAccount('alert');
+    fixture('POST', '/api/v1/sessions/report', { level: 'possible', ip_address: '203.0.113.7', device_info: DEVICE }, {
+      headers: bearer(login(account).jwt),
+    });
+    const session = login(account);
+    const alertId = fixture('GET', '/api/v1/user/me/security-alert/', undefined, { headers: bearer(session.jwt) }).json('id');
+    check(request({ headers: bearer(session.jwt), path: { alertId } }), { 'acknowledge alert 204': (r) => r.status === 204 });
+    deleteUser(account.id);
+  },
 };
 
 // Two-factor policy (MAIR-808): making the second factor mandatory answers every login 202 until it
@@ -400,6 +418,29 @@ const policyHandlers = {
         { 'forged passkey 401': (r) => r.status === 401 && !r.headers.Authorization },
       );
     }),
+  // Passkey proposed by the Login screen after a password sign-in: the challenge, a forged answer the
+  // route refuses (400), and the name of a passkey that does not exist (404).
+  'POST /api/v1/user/me/passkeys/options/': ({ request }) =>
+    withPasskeysAllowed(() =>
+      check(request(), {
+        'passkey registration options 200': (r) => r.status === 200 && !!r.json('options.publicKey.challenge'),
+      })),
+  'POST /api/v1/user/me/passkeys/': ({ request }) =>
+    withPasskeysAllowed(() => {
+      fixture('POST', '/api/v1/user/me/passkeys/options/', {});
+      return check(
+        request({
+          body: { label: 'k6', credential: FORGED_REGISTRATION },
+          params: { responseCallback: http.expectedStatuses(400) },
+        }),
+        { 'forged registration 400': (r) => r.status === 400 },
+      );
+    }),
+  'PATCH /api/v1/user/me/passkeys/{id}/': ({ request }) =>
+    check(
+      request({ path: { id: 999999999 }, body: { label: 'k6' }, params: { responseCallback: http.expectedStatuses(404) } }),
+      { 'rename unknown passkey 404': (r) => r.status === 404 },
+    ),
   // Mandatory enrolment by passkey: the challenge, then a forged answer the route refuses (400).
   'POST /api/v1/auth/passkey/setup/options': ({ request }) => {
     const account = activeAccount('passkey-setup-options');

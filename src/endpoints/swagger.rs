@@ -13,12 +13,14 @@ use utoipa::{Modify, OpenApi};
 Authentication API of the **Mairie 360** platform, called directly by the Login front. It signs \
 in the agents (password, second factor, passkey), signs the session JWTs every other service \
 verifies with the public key, renews them, and handles forgotten passwords and the confirmation \
-of a new e-mail address. Accounts, sessions lists, security settings and administration belong \
-to the business API.
+of a new e-mail address. It also serves the two screens the Login front shows right after a \
+sign-in: the passkey proposal and the unusual-activity alert. Accounts, sessions lists, the other \
+security settings and administration belong to the business API.
 
 ## Authentication
 
-The routes of this API are public: they are the ones that open a session. The token is obtained \
+The `/api/v1/auth` routes and the refresh are public: they are the ones that open a session. The \
+`/api/v1/user/me` routes need the session JWT in the `Authorization` header. The token is obtained \
 from `POST /api/v1/auth/login`, which returns it in the `Authorization` response header \
 (`Bearer <jwt>`) together with a refresh token in the body. Send it on every call to the other \
 services in the `Authorization` header, and renew it with `POST /api/v1/sessions/refresh`, which \
@@ -61,6 +63,8 @@ invalid field, e.g. ``Invalid `email`: must be a valid e-mail address``. |
     tags(
         (name = "Auth", description = "Sign-in (password, second factor, passkey), mandatory enrolment, password lifecycle (forgotten password, reset, forced change at first connection), logout and confirmation of a new e-mail address. Accounts are created by administrators only, through the business API."),
         (name = "Sessions", description = "Renewal of the session JWT. The other session routes belong to the business API."),
+        (name = "Users", description = "Passkey the signed-in agent registers when the Login front proposes it after a password sign-in. The rest of the profile belongs to the business API."),
+        (name = "User", description = "Unusual-activity alert the signed-in agent reads and acknowledges on the Login front."),
         (name = "Service", description = "Unauthenticated technical probes, used by Docker and Kubernetes.")
     ),
     nest(
