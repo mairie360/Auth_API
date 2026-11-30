@@ -69,6 +69,15 @@ pub fn core_db_url_for(db: &IsolatedDb) -> String {
     db.url_as(CORE_DB_ROLE)
 }
 
+/// `SmartDatabase` on the database of one test, connected as the superuser: [`get_fixture_pool`]
+/// for a test that has its own `isolated_db()`, so the fixture lands in the database it reads.
+pub async fn get_fixture_pool_for(db: &IsolatedDb) -> SmartDatabase {
+    let database = Database::new(&db.url()).await;
+    let redis = Redis::new(TEST_REDIS_URL);
+
+    SmartDatabase::new(database, redis)
+}
+
 /// `SmartDatabase` on the database of one test, connected as [`CORE_DB_ROLE`].
 pub async fn get_pool_for(db: &IsolatedDb) -> SmartDatabase {
     let database = Database::new(&core_db_url_for(db)).await;

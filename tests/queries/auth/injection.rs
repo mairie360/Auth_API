@@ -56,7 +56,7 @@ async fn test_injection_register_fields() {
 
     let unique_email = format!("test_{}@test.com", uuid::Uuid::new_v4());
 
-    let result: bool = crate::common::get_fixture_pool()
+    let result: bool = crate::common::get_fixture_pool_for(&db)
         .await
         .fetch_scalar(&RegisterUserQueryView::new(
             malicious_name,
