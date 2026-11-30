@@ -5,6 +5,7 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 /// The user, password and database name are percent-encoded, so any secret works,
 /// including one containing `/`, `@`, `:`, `#`, `%` or a space. sqlx decodes them
 /// back when it parses the URL. The host and port are used as-is.
+#[must_use]
 pub fn build_pg_url(user: &str, password: &str, host: &str, port: &str, name: &str) -> String {
     format!(
         "postgres://{}:{}@{}:{}/{}",

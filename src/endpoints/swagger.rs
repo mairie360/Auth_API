@@ -1,181 +1,125 @@
 use crate::endpoints::health::HealthDoc;
+use crate::endpoints::ready::ReadyDoc;
 use crate::endpoints::v1::doc::V1Doc;
-use utoipa::openapi::schema::{ObjectBuilder, Type};
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme};
-use utoipa::openapi::{ContentBuilder, ResponseBuilder};
+use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
-
-/// Name of the JWT security scheme declared in the spec.
-pub const BEARER_AUTH: &str = "jwt";
-
-/// Path prefix of the routes wrapped by `JwtMiddleware` in `main.rs`.
-const PROTECTED_PREFIX: &str = "/api/";
-
-/// Environment variable that serves Swagger UI (`/swagger-ui/`) and the OpenAPI document
-/// (`/api-docs/openapi.json`) when set to `true`. Dev and test stacks set it (ZAP, k6 and newman
-/// read the spec from the running API); production leaves it unset, consumers get the contract from
-/// the published `@mairie360/<name>-api-openapi` package.
-pub const API_DOCS_ENABLED: &str = "API_DOCS_ENABLED";
-
-/// Whether the value of [`API_DOCS_ENABLED`] enables the docs: only `true` (case-insensitive) does,
-/// an absent or any other value keeps them off.
-#[must_use]
-pub fn api_docs_enabled(value: Option<&str>) -> bool {
-    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
-}
 
 #[derive(OpenApi)]
 #[openapi(
+    info(
+        title = "Auth API — Mairie 360",
+        version = "1.0.0",
+        description = "\
+Authentication API of the **Mairie 360** platform, called directly by the Login front. It signs \
+in the agents (password, second factor, passkey), signs the session JWTs every other service \
+verifies with the public key, renews them, and handles forgotten passwords and the confirmation \
+of a new e-mail address. Accounts, sessions lists, security settings and administration belong \
+to the business API.
+
+## Authentication
+
+The routes of this API are public: they are the ones that open a session. The token is obtained \
+from `POST /api/v1/auth/login`, which returns it in the `Authorization` response header \
+(`Bearer <jwt>`) together with a refresh token in the body. Send it on every call to the other \
+services in the `Authorization` header, and renew it with `POST /api/v1/sessions/refresh`, which \
+also **rotates** the refresh token: keep the one it returns, the previous one stops working.
+
+The public authentication routes (login, forgot/reset/force_change_password, refresh) \
+are rate limited per client address (and per e-mail address where one is sent): beyond the \
+budget they answer `429 Too Many Requests` with a `Retry-After` header.
+
+## Error format
+
+Error responses (`4xx` and `5xx`) have a **`text/plain`** body holding the error message, not a \
+JSON object. The only exceptions are documented explicitly per operation (for example the `412` \
+of `POST /api/v1/auth/login`, which returns a JSON object). Every response carries \
+`X-Content-Type-Options: nosniff`.
+
+Statuses returned across the API, before the handler runs:
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Malformed body or query string, or a field breaking its validation rules (length, \
+format, control characters); the body names the first \
+invalid field, e.g. ``Invalid `email`: must be a valid e-mail address``. |
+| `401` | Wrong credentials, or an unknown, used or expired token. |
+| `500` | Database, Redis or external service failure. |
+",
+        contact(
+            name = "Mairie 360 team",
+            url = "https://github.com/mairie360"
+        ),
+        license(
+            name = "Proprietary",
+            identifier = "LicenseRef-mairie360-proprietary"
+        )
+    ),
+    servers(
+        (url = "http://localhost:3007", description = "Local development (cargo run)"),
+        (url = "http://development.mairie360.fr", description = "Development Docker stack (nginx)")
+    ),
+    tags(
+        (name = "Auth", description = "Sign-in (password, second factor, passkey), mandatory enrolment, password lifecycle (forgotten password, reset, forced change at first connection), logout and confirmation of a new e-mail address. Accounts are created by administrators only, through the business API."),
+        (name = "Sessions", description = "Renewal of the session JWT. The other session routes belong to the business API."),
+        (name = "Service", description = "Unauthenticated technical probes, used by Docker and Kubernetes.")
+    ),
     nest(
         (path = "/api/v1", api = V1Doc),
         (path = "/", api = HealthDoc),
+        (path = "/", api = ReadyDoc),
     ),
-    modifiers(&SecurityAddon, &RateLimitAddon)
+    modifiers(&SecurityAddon)
 )]
 pub struct ApiDoc;
 
-/// Declares the authentication of every operation, mirroring the `main.rs` wiring: the
-/// `jwt` bearer scheme is required at the top level (every `/api/**` route sits behind
-/// `JwtMiddleware`), and each operation outside `/api/` is marked public with `security: []`.
+/// Environment variable serving Swagger UI and `/api-docs/openapi.json` when `true` (or `1`).
+pub const SWAGGER_ENABLED_ENV: &str = "SWAGGER_ENABLED";
+
+/// Whether Swagger UI and the spec are served (MAIR-424), given a variable lookup.
 ///
-/// The ZAP OpenAPI coverage gate (mairie360/CICD `tests/zap/zap_hooks.py`) reads this to tell
-/// which operations must be reached with a non-401/403 answer, and consumers see which routes
-/// need a token.
+/// Off unless [`SWAGGER_ENABLED_ENV`] says otherwise: a production deployment does not publish
+/// its full contract to whoever reaches it. The dev, ZAP and k6 stacks turn it on; the published
+/// contract (`@mairie360/auth-api-openapi`) is built from `cargo open_api`, not from this route.
+#[must_use]
+pub fn is_swagger_enabled(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    lookup(SWAGGER_ENABLED_ENV).is_some_and(|value| {
+        let value = value.trim();
+        value == "1" || value.eq_ignore_ascii_case("true")
+    })
+}
+
 struct SecurityAddon;
 
 impl Modify for SecurityAddon {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        openapi
-            .components
-            .get_or_insert_with(Default::default)
-            .add_security_scheme(
-            BEARER_AUTH,
+        let components = openapi.components.as_mut().unwrap();
+        components.add_security_scheme(
+            "jwt",
             SecurityScheme::Http(
-                HttpBuilder::new()
+                Http::builder()
                     .scheme(HttpAuthScheme::Bearer)
                     .bearer_format("JWT")
                     .description(Some(
-                        "Session JWT issued by Core_API: EdDSA (Ed25519) signed with Core's key, \
-                             checked against `JWT_PUBLIC_KEY` (header `kid`; claims `sub`, `role`, \
-                             `exp`, `iss` `mairie360-core`, `aud` `mairie360`). HS256 tokens are \
-                             always refused (MAIR-680).",
+                        "JWT obtained from `POST /api/v1/auth/login` (`Authorization` response \
+                         header), then renewed through `POST /api/v1/sessions/refresh`.",
                     ))
                     .build(),
             ),
         );
-        openapi.security = Some(vec![SecurityRequirement::new(
-            BEARER_AUTH,
-            Vec::<String>::new(),
-        )]);
-
-        for (path, item) in openapi.paths.paths.iter_mut() {
-            if path.starts_with(PROTECTED_PREFIX) {
-                continue;
-            }
-            let operations = [
-                &mut item.get,
-                &mut item.put,
-                &mut item.post,
-                &mut item.delete,
-                &mut item.options,
-                &mut item.head,
-                &mut item.patch,
-                &mut item.trace,
-            ];
-            for operation in operations.into_iter().flatten() {
-                operation.security = Some(Vec::new());
-            }
-        }
-    }
-}
-
-/// Adds the `429` of the per-user rate limiter to every operation that requires a JWT: the limiter
-/// answers before any handler runs, so the handlers cannot declare it.
-struct RateLimitAddon;
-
-impl Modify for RateLimitAddon {
-    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        let too_many_requests = ResponseBuilder::new()
-            .description(
-                "The caller sent more requests than their rate limit allows (per user, 20 per second \
-                 with bursts of 50 by default; the counters are kept per instance of the API). \
-                 `Retry-After` and `X-RateLimit-After` give the delay in seconds (at least 1).",
-            )
-            .content(
-                "text/plain",
-                ContentBuilder::new()
-                    .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
-                    .example(Some(serde_json::json!("Too many requests, retry in 1s.")))
-                    .build(),
-            )
-            .build();
-        for item in openapi.paths.paths.values_mut() {
-            let operations = [
-                &mut item.get,
-                &mut item.put,
-                &mut item.post,
-                &mut item.delete,
-                &mut item.options,
-                &mut item.head,
-                &mut item.patch,
-                &mut item.trace,
-            ];
-            for operation in operations.into_iter().flatten() {
-                // `None` inherits the global `jwt` requirement; only `security: []` is public.
-                if operation.security.as_ref().is_none_or(|s| !s.is_empty()) {
-                    operation
-                        .responses
-                        .responses
-                        .insert("429".to_string(), too_many_requests.clone().into());
-                }
-            }
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::Value;
-
-    fn spec() -> Value {
-        serde_json::from_str(&ApiDoc::openapi().to_json().unwrap()).unwrap()
-    }
+    use super::is_swagger_enabled;
 
     #[test]
-    fn api_docs_are_off_unless_explicitly_enabled() {
-        assert!(api_docs_enabled(Some("true")));
-        assert!(api_docs_enabled(Some(" TRUE ")));
-        assert!(!api_docs_enabled(None));
-        assert!(!api_docs_enabled(Some("")));
-        assert!(!api_docs_enabled(Some("1")));
-        assert!(!api_docs_enabled(Some("false")));
-    }
-
-    #[test]
-    fn declares_the_bearer_scheme_at_the_top_level() {
-        let spec = spec();
-        assert_eq!(
-            spec["components"]["securitySchemes"][BEARER_AUTH]["scheme"],
-            "bearer"
-        );
-        assert_eq!(spec["security"], serde_json::json!([{ BEARER_AUTH: [] }]));
-    }
-
-    #[test]
-    fn marks_every_operation_outside_api_as_public() {
-        let spec = spec();
-        for (path, item) in spec["paths"].as_object().unwrap() {
-            if path.starts_with(PROTECTED_PREFIX) {
-                continue;
-            }
-            for (method, operation) in item.as_object().unwrap() {
-                assert_eq!(
-                    operation["security"],
-                    serde_json::json!([]),
-                    "{method} {path} should be public"
-                );
-            }
-        }
+    fn swagger_is_off_unless_enabled() {
+        assert!(!is_swagger_enabled(|_| None));
+        assert!(!is_swagger_enabled(|_| Some("false".to_string())));
+        assert!(!is_swagger_enabled(|_| Some("yes".to_string())));
+        assert!(is_swagger_enabled(|_| Some("true".to_string())));
+        assert!(is_swagger_enabled(|_| Some(" TRUE ".to_string())));
+        assert!(is_swagger_enabled(|_| Some("1".to_string())));
     }
 }

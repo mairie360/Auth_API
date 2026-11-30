@@ -1,33 +1,55 @@
-// An id read as `u64` and cast with `as i32` silently wraps (`2^32 + 1` becomes `1`, another row):
-// convert with `mairie360_api_lib::database::db_interface::id_to_sql` / `id_from_sql` or
-// `i32::try_from` instead (MAIR-422). Keep these lints on in every API generated from the template.
-#![deny(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss
-)]
+// See lib.rs: several versions of transitive dependencies out of our control.
+#![allow(clippy::multiple_crate_versions)]
 
-use actix_web::middleware::from_fn;
-use actix_web::{web, App, HttpServer};
+use actix_web::{middleware, web, App, HttpServer};
 
-use api_template::database::pg_url::build_pg_url; // change api name
-use api_template::endpoints::health::wait_for_postgres; // change api name
-use api_template::endpoints::swagger::{api_docs_enabled, ApiDoc, API_DOCS_ENABLED}; // change api name
-use api_template::endpoints::{config, health}; // change api name
-use api_template::request_log::request_logger; // change api name
+use auth_api::database::pg_url::build_pg_url;
+use auth_api::emails::AccountEmails;
+use auth_api::endpoints::internal::guard::InternalToken;
+use auth_api::endpoints::session_guard::session_guard;
+use auth_api::endpoints::swagger::{is_swagger_enabled, ApiDoc};
+use auth_api::endpoints::{config, public_config};
+use auth_api::endpoints::{health, ready};
+use auth_api::passkeys::Passkeys;
+use auth_api::rate_limit::RateLimits;
+use auth_api::second_factor::SecretCipher;
+use mairie360_api_lib::security::JwtMiddleware;
 
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
 use mairie360_api_lib::logging::telemetry::{init_telemetry, TracingLogger};
-use mairie360_api_lib::security::{rate_limit_middleware, JwtMiddleware, RateLimiter};
+use mairie360_api_lib::request_log::{hide_query, restore_query, RedactedRootSpanBuilder};
 use mairie360_api_lib::state::AppState;
-
+use std::time::{Duration, Instant};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
-/// Postgres gets this many tries at startup, [`STARTUP_DB_RETRY_DELAY`] apart (about 30 s in all with
-/// the 2 s timeout of each try), before the API gives up.
-const STARTUP_DB_ATTEMPTS: u32 = 10;
-const STARTUP_DB_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long `main` waits for Postgres before giving up, overridable with
+/// `DB_STARTUP_TIMEOUT_SECONDS`.
+const DEFAULT_DB_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Waits until Postgres answers, at most `DB_STARTUP_TIMEOUT_SECONDS` (60 by default).
+///
+/// # Errors
+///
+/// When Postgres still does not answer once the timeout is over: the process then exits with an
+/// error, and the orchestrator restarts it.
+async fn wait_for_postgres(state: &AppState) -> std::io::Result<()> {
+    let timeout = get_env_var("DB_STARTUP_TIMEOUT_SECONDS")
+        .and_then(|value| value.trim().parse().ok())
+        .map_or(DEFAULT_DB_STARTUP_TIMEOUT, Duration::from_secs);
+    let deadline = Instant::now() + timeout;
+    loop {
+        if ready::postgres_ready(state).await {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            tracing::error!("Postgres did not answer within {timeout:?}: refusing to start.");
+            return Err(std::io::Error::other("Postgres is unreachable"));
+        }
+        tracing::warn!("Waiting for Postgres...");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
 
 //                                        -- MAIN FUNCTION --
 
@@ -35,8 +57,8 @@ const STARTUP_DB_RETRY_DELAY: std::time::Duration = std::time::Duration::from_se
 async fn main() -> std::io::Result<()> {
     // Logs on stdout in the format shared by every API (`RUST_LOG`, default `info`;
     // `LOG_FORMAT=json` for JSON lines), plus the trace export when `OTEL_EXPORTER_OTLP_ENDPOINT`
-    // is set (MAIR-503); flushed on drop. The name is the default `OTEL_SERVICE_NAME`.
-    let _telemetry = init_telemetry("template-api"); // change api name
+    // is set (MAIR-131, MAIR-503); flushed on drop.
+    let _telemetry = init_telemetry("auth-api");
     let redis_url = get_critical_env_var("REDIS_URL");
     let db_user = get_critical_env_var("DB_USER");
     let db_password = get_critical_env_var("DB_PASSWORD");
@@ -45,51 +67,97 @@ async fn main() -> std::io::Result<()> {
     let db_name = get_critical_env_var("DB_NAME");
     let pg_url = build_pg_url(&db_user, &db_password, &db_host, &db_port, &db_name);
     let state = AppState::new(redis_url, pg_url).await;
-    // The lib keeps going without a pool when Postgres is unreachable: refuse to start instead, so
-    // the pod restarts (with backoff) rather than staying up and answering 500 to every request.
-    if !wait_for_postgres(&state, STARTUP_DB_ATTEMPTS, STARTUP_DB_RETRY_DELAY).await {
-        tracing::error!("Postgres did not answer at startup, exiting");
-        return Err(std::io::Error::other("Postgres unreachable at startup"));
-    }
+    // The lib starts without a database (its pool stays empty): refuse to serve rather than
+    // answer every request with a 500 (MAIR-423).
+    wait_for_postgres(&state).await?;
     let data = web::Data::new(state);
+    // The e-mails go through Resend templates, from no-reply@<EMAIL_DOMAIN> (MAIR-522): refuse
+    // to start without them rather than failing every password reset.
+    let account_emails = web::Data::new(AccountEmails::from_env().map_err(|e| {
+        tracing::error!("E-mail configuration: {e}");
+        std::io::Error::other(e.to_string())
+    })?);
+    // Stolen-session alerts (MAIR-773): the alerts that could not be sent right after their report are
+    // retried every minute.
+    auth_api::session_alerts::spawn_sweeper(data.clone(), account_emails.clone());
+    // Budgets of the public authentication routes (MAIR-390), shared by every worker of this
+    // replica. `RATE_LIMIT_ENABLED=false` turns them off (load tests).
+    let rate_limits = RateLimits::from_env().map(web::Data::new);
+    // Key sealing the TOTP secrets (MAIR-805). Without it the second factor is off: accounts that
+    // have one cannot sign in (503) rather than being opened without it.
+    let second_factor_cipher = SecretCipher::from_env()
+        .map_err(|e| {
+            tracing::error!("TOTP_ENCRYPTION_KEY: {e}");
+            std::io::Error::other(e.to_string())
+        })?
+        .map(web::Data::new);
+    // WebAuthn relying party (MAIR-810): `WEBAUTHN_RP_ID` + `WEBAUTHN_RP_ORIGIN`. Without them the
+    // passkey routes answer 503 and the policy refuses `passkey_allowed`.
+    let passkeys = Passkeys::from_env()
+        .map_err(|e| {
+            tracing::error!("WebAuthn configuration: {e}");
+            std::io::Error::other(e)
+        })?
+        .map(web::Data::new);
+    // Secret of the internal routes the business API calls (`INTERNAL_API_TOKEN`). Without it they
+    // answer 503: nothing is hashed nor sent for an unidentified caller.
+    let internal_token = InternalToken::from_env(get_env_var)
+        .map_err(|e| {
+            tracing::error!("Internal routes: {e}");
+            std::io::Error::other(e)
+        })?
+        .map(web::Data::new);
+    // Swagger UI and the spec are only served where SWAGGER_ENABLED=true (MAIR-424).
+    let swagger = is_swagger_enabled(get_env_var).then(ApiDoc::openapi);
     let host = get_critical_env_var("HOST");
     let port = get_critical_env_var("PORT");
-    let bind_address = format!("{}:{}", host, port);
-    let docs_enabled = api_docs_enabled(get_env_var(API_DOCS_ENABLED).as_deref());
-    tracing::info!(docs_enabled, "Swagger UI and OpenAPI document served");
-
-    // One limiter for every worker (counters are per pod). `RATE_LIMIT_PER_SECOND=0` disables it.
-    let rate_limiter = RateLimiter::from_env();
-
+    let bind_address = format!("{host}:{port}");
     let server = HttpServer::new(move || {
-        App::new()
+        let app = App::new()
             .app_data(data.clone())
-            .app_data(rate_limiter.clone())
-            // Method and path only, never the query string (MAIR-290, see `request_log`).
-            .wrap(request_logger())
-            // One span per request (MAIR-503), including those refused by `JwtMiddleware`; it
-            // continues the `traceparent` of the BFF.
-            .wrap(TracingLogger::default())
+            .app_data(account_emails.clone());
+        let app = match &rate_limits {
+            Some(limits) => app.app_data(limits.clone()),
+            None => app,
+        };
+        let app = match &second_factor_cipher {
+            Some(cipher) => app.app_data(cipher.clone()),
+            None => app,
+        };
+        let app = match &passkeys {
+            Some(passkeys) => app.app_data(passkeys.clone()),
+            None => app,
+        };
+        let app = match &internal_token {
+            Some(token) => app.app_data(token.clone()),
+            None => app,
+        };
+        let app = match &swagger {
+            Some(spec) => app.service(
+                SwaggerUi::new("/swagger-ui/{_:.*}").url("/api-docs/openapi.json", spec.clone()),
+            ),
+            None => app,
+        };
+        // One root span per request, including the ones the JWT / session guards refuse. It
+        // records the path without the query string and no error `Debug` (MAIR-290, see
+        // `request_log`): `hide_query` runs before it, `restore_query` right after it.
+        app.wrap(middleware::from_fn(restore_query))
+            .wrap(TracingLogger::<RedactedRootSpanBuilder>::new())
+            .wrap(middleware::from_fn(hide_query))
             // nosniff, and text/plain on the plain-text answers (MAIR-262).
-            .wrap(api_template::endpoints::headers::default_headers())
-            // 1. Swagger UI and the OpenAPI document (public), only where explicitly enabled:
-            //    dev and test stacks, never the production deployment.
-            .configure(|cfg| {
-                if docs_enabled {
-                    cfg.service(
-                        SwaggerUi::new("/swagger-ui/{_:.*}")
-                            .url("/api-docs/openapi.json", ApiDoc::openapi()),
-                    );
-                }
-            })
-            // 2. Public probes
+            .wrap(auth_api::endpoints::headers::default_headers())
             .service(health::health)
-            .service(health::ready)
-            // 3. Endpoints protected by the JWT, then limited per user (`wrap` order: the last one
-            //    runs first, so the token is checked before the budget).
+            .service(ready::ready)
+            // Service-to-service routes, behind their own guard (service secret).
+            .configure(auth_api::endpoints::internal::config)
+            // Public /api routes (JWT refresh): before the protected scope, which would catch them otherwise
+            .configure(public_config)
+            // 3. Endpoints protected by JWT
+            // The last `wrap` runs first: JwtMiddleware validates the JWT, then session_guard
+            // rejects it if its session was revoked (MAIR-226).
             .service(
                 web::scope("/api")
-                    .wrap(from_fn(rate_limit_middleware))
+                    .wrap(middleware::from_fn(session_guard))
                     .wrap(JwtMiddleware)
                     .configure(config),
             )
