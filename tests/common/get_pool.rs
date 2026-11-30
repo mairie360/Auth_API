@@ -36,7 +36,7 @@ pub async fn own_db_url() -> String {
 const TEST_REDIS_URL: &str = "redis://127.0.0.1:6379";
 
 /// Postgres role this API connects with in every deployment (Database `api_roles.sql`, MAIR-114).
-const CORE_DB_ROLE: &str = "core_api";
+const CORE_DB_ROLE: &str = "auth_api";
 
 /// URL of the database of the calling test as [`CORE_DB_ROLE`] (MAIR-556): the application code
 /// under test (`AppState`, query views) goes through it, so a query the role is not granted fails

@@ -6,8 +6,7 @@ use crate::common::core_db_url;
 use crate::common::get_raw_pool;
 use actix_web::{http::StatusCode, test, web, App};
 use auth_api::database::second_factor::{
-    ConfirmTotpQueryView, DeleteTotpQueryView, LockActiveTotpQueryView, UseTotpStepQueryView,
-    Written,
+    ConfirmTotpQueryView, LockActiveTotpQueryView, UseTotpStepQueryView, Written,
 };
 use auth_api::database::sessions::create_session::CreateSessionQueryView;
 use auth_api::endpoints::session_guard::session_guard;
@@ -896,9 +895,12 @@ async fn mair_805_a_reset_waits_for_the_login_that_holds_the_factor() {
         .fetch_one::<Written, _>(&LockActiveTotpQueryView::new(uid))
         .await
         .unwrap();
+    // The reset belongs to the business API: the superuser pool of the fixtures stands for it.
     let reset = tokio::time::timeout(
         std::time::Duration::from_millis(500),
-        db.execute(DeleteTotpQueryView::new(uid)),
+        sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
+            .bind(id)
+            .execute(&env.raw),
     )
     .await;
     assert!(
@@ -906,7 +908,11 @@ async fn mair_805_a_reset_waits_for_the_login_that_holds_the_factor() {
         "the reset must wait: the session is committed first, then the reset revokes it"
     );
     login.commit().await.unwrap();
-    db.execute(DeleteTotpQueryView::new(uid)).await.unwrap();
+    sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
+        .bind(id)
+        .execute(&env.raw)
+        .await
+        .unwrap();
 
     // Once the factor is gone the lock finds nothing: the login is refused, no session.
     let mut late = db.begin().await.unwrap();
