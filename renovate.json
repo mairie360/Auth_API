@@ -1,33 +1,28 @@
 {
-  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "github>mairie360/renovate-config"
   ],
-  "automerge": true,
-  "automergeType": "pr",
-  "platformAutomerge": false,
-  "ignoreTests": true,
-  "minimumReleaseAge": null,
-  "dependencyDashboardApproval": false,
-  "prCreation": "immediate",
   "packageRules": [
     {
-      "description": "TEMPLATE UNIQUEMENT : tout est automergé (majeures, 0.x, Dockerfile de prod), même si la CI échoue. À remplacer dans une vraie API (voir README, étape 3)",
+      "description": "sqlx must stay on the minor mairie360_api_lib uses (DbError::Sqlx is matched across the two crates): bump it together with the lib.",
       "matchPackageNames": [
-        "*"
+        "sqlx"
       ],
-      "automerge": true,
-      "ignoreTests": true
+      "allowedVersions": "0.9.x"
+    },
+    {
+      "description": "The reusable workflow is referenced twice in cicd.yml (`uses:` tag and the `cicd_version` input): bump both in one PR (MAIR-427).",
+      "matchPackageNames": [
+        "mairie360/CICD"
+      ],
+      "groupName": "mairie360/CICD"
     }
   ],
-  "lockFileMaintenance": {
-    "automerge": true
-  },
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github/workflows/cicd\\.yml$/"
+      "fileMatch": [
+        "^\\.github/workflows/(cicd|promote-staging|promote-prod|nightly-gates)\\.yml$"
       ],
       "matchStrings": [
         "cicd_version:\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"

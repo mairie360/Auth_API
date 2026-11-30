@@ -1,9 +1,9 @@
 # Advisories ignored on purpose. Every entry says which code path would reach the crate and when it
 # was last triaged. Re-check each one when its crate is bumped and drop it as soon as a fixed version
 # is reachable. The "Review by" date is when the entry must be looked at again: keep it only while no
-# fixed version is reachable and its reasoning still holds, otherwise drop it. The eight Rust repos
-# (API_lib, API_template, Core, Project, Calendar, Message, ELearning, Compliance) keep this file
-# identical: change it in one, port it to the others.
+# fixed version is reachable and its reasoning still holds, otherwise drop it. The Rust repos
+# (API_lib, API_template, Core, Project, Calendar, Message, ELearning, Compliance, Auth) keep this
+# file identical: change it in one, port it to the others.
 [advisories]
 ignore = [
     # rsa (Marvin attack): timing leak of an RSA *private* key during decryption / signing, fixed in
@@ -41,5 +41,14 @@ ignore = [
     # function is not even compiled, and the APIs neither fork nor set private cookies. Drop it once
     # actix-web moves to cookie >= 0.18.3, or at once if `secure-cookies` is turned on.
     # Triaged 2026-11-23. Review by 2027-02-23.
-    "RUSTSEC-2026-0594"
+    "RUSTSEC-2026-0594",
+    # curve25519-dalek 4.1.3 (wrong scalar multiplication in the AVX-512 backend), fixed in
+    # curve25519-dalek >= 5.1.0, which ed25519-dalek 2 (pulled by jsonwebtoken 11, the version
+    # mairie360_api_lib uses to sign and verify the EdDSA session tokens) cannot use. In 4.0.0-4.1.3
+    # that backend only exists when the crate is compiled with a nightly toolchain; the images are
+    # built with the stable toolchain pinned in the Dockerfiles, so the serial and AVX2 backends are
+    # the only ones compiled. Drop it once the lib moves to a jsonwebtoken built on curve25519-dalek
+    # >= 5.1.0, or at once if a build moves to nightly.
+    # Triaged 2026-11-30. Review by 2027-02-28.
+    "RUSTSEC-2026-0620"
 ]

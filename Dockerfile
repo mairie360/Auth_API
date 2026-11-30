@@ -1,9 +1,8 @@
 # Images are pinned by digest (Renovate bumps tag and digest together): a re-pushed tag cannot
-# change what gets built.
-# Builder, runtime and development.Dockerfile share one Debian release (13 "trixie"), so the
-# binary links against the glibc and OpenSSL the runtime image ships (MAIR-741: Debian 12's
-# distroless libssl3 is unpatched).
-FROM rust:1.100-slim-trixie@sha256:3b199fd6db7d709274df56565b8f4003f9e30d7bfcff9d53148c86053b7855e2 AS builder
+# change what gets built. Same toolchain as API_template (MAIR-427). Builder, runtime and
+# development.Dockerfile share one Debian release (13 "trixie"), so the binary links against the
+# glibc and OpenSSL the runtime image ships (MAIR-741: Debian 12's distroless libssl3 is unpatched).
+FROM rust:1.100-slim-trixie@sha256:6f14b2b4b278ec0d50aa1d69541c304ce0f95e0f6268487aa9924af1c2e9aebe AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
@@ -13,32 +12,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /usr/src/app
 
-# --- DEPENDENCY CACHE ---
-# Build the dependencies alone first: this layer stays cached as long as Cargo.toml and Cargo.lock
-# do not change, so a code change only recompiles the API itself.
-# `--locked`: build exactly the reviewed `Cargo.lock`, fail instead of resolving new versions.
+# --- Dependency cache: rebuilt only when Cargo.toml or Cargo.lock change ---
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
+RUN mkdir -p src \
+    && echo "fn main() {}" > src/main.rs \
+    && touch src/lib.rs \
     && cargo build --release --locked \
     && rm -rf src
-# -----------------------------
 
 COPY . .
-# Make sure cargo rebuilds the crate instead of keeping the placeholder built above.
-RUN touch src/main.rs src/lib.rs && cargo build --release --locked
+# `--locked`: build exactly the reviewed `Cargo.lock`, fail instead of resolving new versions.
+# `touch`: the placeholder sources above are newer than the real ones' checkout time.
+RUN touch src/main.rs src/lib.rs \
+    && cargo build --release --locked
 
 # --- Stage 2: runtime (distroless, non-root) ---
-# The `nonroot` variant runs as uid/gid 65532. `USER` is repeated numerically so
-# Kubernetes can enforce `runAsNonRoot: true`. The API binds an unprivileged
-# port (`PORT`, 3000+) and never writes to the filesystem. The binary stays
-# owned by root (read + execute only for the runtime user).
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
+# `:nonroot` runs as uid/gid 65532. The binary stays owned by root and is only readable and
+# executable by that user: the API never writes to the filesystem (configuration comes from
+# environment variables, state lives in Postgres and Redis), so a read-only root filesystem works.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:532c7a94f9e96ba9db75eb9388f4227751131c7cb0a411d1a8521af4096135de
 WORKDIR /app
 
-# change api name
-COPY --from=builder /usr/src/app/target/release/api_template /app/template-api
+COPY --from=builder --chown=0:0 --chmod=0555 /usr/src/app/target/release/auth_api /app/auth-api
 
+# Numeric uid/gid, so Kubernetes `runAsNonRoot: true` can verify it without resolving a name.
 USER 65532:65532
 
-# change api name
-CMD ["/app/template-api"]
+CMD ["/app/auth-api"]

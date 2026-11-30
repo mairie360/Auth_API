@@ -4,256 +4,479 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`API_template` is the scaffold every Mairie 360 Rust API (`Core_API`, `Project_API`, `Calendar_API`,
-`Message_API`, `ELearning_API`) was generated from. Keep it in sync with those siblings: when a
-shared pattern changes there (lib version, `main.rs` bootstrap, Docker/compose files, CI
-workflow, Renovate config), port it here. The crate is `api_template`; every spot a new API must
-rename carries a `change api name` / `change port` marker, on the same line (or on the line just
-above in the `Dockerfile`s, which forbid trailing comments). Any API name, port or URL added to the
-template must get one. The API's Postgres role (`core_api` as a placeholder, the template has none of its own)
-carries a `change api role` marker: `tests/common/mod.rs::API_DB_ROLE`, `tests/db_role_test.rs` and `DB_USER` /
-`DB_PASSWORD` in the four compose files, plus the `-D<role>_password` passed to Liquibase right below them (a
-folded `command:` cannot hold a comment). The template ships no business endpoint on purpose (`v1` is an empty scope).
+Authentication API of the **mairie360** platform: an Actix-web REST API (Rust, edition 2021) called
+directly by the Login front, without a BFF. It signs the agents in (password, second factor,
+passkey), signs the session JWTs every other service verifies, renews them, and handles forgotten
+passwords and the confirmation of a new e-mail address. It was split out of `Core_API`: the routes
+kept their paths, `operationId`s and contract.
+
+Most cross-cutting infrastructure (DB pool, Redis helpers, JWT signing and verification, env var
+loading, test scaffolding) lives in the external crate `mairie360_api_lib`, whose source is the
+sibling repo `../API_lib`. When a type/function isn't defined in this repo, look there.
+
+### What belongs here, what belongs to the business API
+
+| Here | Business API (`Core_API`, then the single API) |
+| --- | --- |
+| every `/api/v1/auth/*` route: `login`, `login/2fa`, `passkey`, `passkey/options`, `passkey/setup`, `passkey/setup/options`, `2fa/setup`, `2fa/confirm`, `forgot_password`, `reset_password`, `force_change_password`, `logout`, `confirm_email`, `jwks` | accounts, directory, roles, groups, resource access, search |
+| `POST /api/v1/sessions/refresh` (it signs a new JWT) | the other `/sessions/*` routes (list, history, logout by JWT, revoke, report) |
+| the internal routes `/internal/v1/*` | the account security routes (`/user/me/2fa`, `/user/me/passkeys`, `/user/me/password`, `/user/me/security-alert`) and the administration security routes (policy, alerts, sessions and second factor of an agent) |
+
+This API is the only service holding `JWT_PRIVATE_KEY`. It creates no account and has no
+`jwt`-secured operation: every published route is public (it opens the session) and rate limited.
+`tests/mair_1237_contract_parity.rs` fails when a published operation is not one of the routes above,
+declares a `security`, or differs from the contract Core published for it
+(`tests/fixtures/core_auth_contract.json`: paths, methods, `operationId`s, parameters, request and
+response schemas; texts are left out). Change that fixture only on purpose: the Login front and the
+generated clients are built on it.
+
+### State shared with the business API
+
+Both services work on the same Postgres database and the same Redis:
+
+- **Postgres role**: this API connects as `core_api` for now (`DB_USER`), like Core. Its own role
+  with minimal grants is a separate piece of work; until then a query needs a grant of `core_api` in
+  Database's `api_grants.sql`.
+- **Redis keys**: the lib prefixes them with the role (`REDIS_KEY_PREFIX` or the username of
+  `REDIS_URL`). This API must use the same prefix as the business API, because they hand tokens to
+  each other: the e-mail change request (`src/email_change.rs`: the business API records it with
+  `publish` after `PATCH /user/me/`, `POST /auth/confirm_email` spends it with `take`), the
+  invitation and forgot-password tokens (`<token>/forgot_password_email`), the first-connection
+  token, the session state (`session:<sid>`) and the revocation list (`revoked:<sid>`).
+- **Sessions**: `sessions` rows are written here (sign-in, refresh, `auth/logout`) and by the
+  business API (revocations). Both publish revoked sessions with
+  `session_revocation::publish_revoked_sessions`.
+- **Second factor and passkeys**: `user_totp`, `user_backup_codes`, `user_passkeys` and
+  `two_factor_policy` are read here to sign in and written here only by the mandatory enrolment
+  (`/auth/2fa/*`, `/auth/passkey/setup*`, shared code in `src/endpoints/v1/auth/enrolment/`). The
+  business API writes them for a signed-in agent and needs the same `TOTP_ENCRYPTION_KEY` and
+  `WEBAUTHN_RP_*`.
+- **Directory cache**: `POST /auth/confirm_email` writes `users.email` without bumping the directory
+  read cache of the business API (another process): the directory shows the new address after its
+  TTL (60 s).
+
+### Internal routes
+
+`src/endpoints/internal/` serves what the business API needs from authentication instead of
+embedding the code:
+
+- `POST /internal/v1/passwords/hash {password, first_name?, last_name?}` applies the password
+  policy (12 characters, not a common password, not containing the first or last name given) and
+  answers the argon2id hash to store (`400` naming the rule otherwise);
+- `POST /internal/v1/passwords/verify {user_id, password}` answers `{valid}` (`false` for an account
+  without a password, `404` for an unknown or archived account); the caller keeps its own rate limit;
+- `POST /internal/v1/invitations {user_id}` e-mails the invitation of the account (`204`, `404`
+  unknown or archived, `502` when the e-mail is refused: no token is left behind, call again).
+
+They are mounted outside `/api`, behind `internal::guard::internal_guard`: the caller presents
+`INTERNAL_API_TOKEN` (at least 32 characters, `openssl rand -hex 32`) in the `X-Internal-Token`
+header, compared in constant time (`401` otherwise). Without the variable the routes answer `503`
+and `main` still starts; a secret that is too short refuses to start. They must never be routed by
+the ingress, and they are left out of `ApiDoc` (the published contract, which the Login front
+proxies): `internal::InternalDoc` documents them apart. A new internal route goes in that scope, in
+`InternalDoc`, in `tests/endpoints/mair_1237_internal_routes.rs` and in the newman folder
+"Internal routes of the business API".
 
 ## Commands
 
-Same aliases as the siblings (`.cargo/config.toml`): `cargo lint_check`, `cargo lint_fix`,
-`cargo check_code` (clippy `-D warnings`), `cargo test` (Docker + GHCR pull access, testcontainers
-via `mairie360_api_lib::test_setup::queries_setup::get_shared_db`), `cargo cov_test` (60 % line
-gate, only `main.rs` and `lib.rs` excluded: handlers and validation count, test them), `cargo open_api`
-(OpenAPI JSON on stdout).
+Aliases are defined in `.cargo/config.toml`:
 
-Tests run the code as the API's own Postgres role, like in staging (MAIR-556). `get_shared_db()` hands back the
-**superuser** URL of the shared testcontainer, for fixtures only (creating, seeding, granting a probe table); the
-code under test (`AppState`, query views) connects with `tests/common::api_db_url()`, i.e. the lib's
-`get_shared_db_as(API_DB_ROLE)` (`http_setup::test_app_state_as` for endpoint tests). A query outside the grants of
-Database's `api_grants.sql` then fails the test with `permission denied` (SQLSTATE `42501`): add the grant there,
-never connect the code under test as the superuser. `tests/db_role_test.rs` checks the role is the one in use, not
-a superuser, and is refused a table it is not granted (pick one for the new API's role). The compose stacks connect
-the API as its role too (`-D<role>_password` passed to Liquibase, Database image `3.4.0` or later);
-postgres, liquibase and the seeder keep the superuser.
+```bash
+cargo lint_check   # fmt --all -- --check
+cargo lint_fix     # fmt --all
+cargo check_code   # clippy with the pedantic / nursery groups (stricter than CI)
+cargo open_api     # runs examples/generate_openapi.rs, prints the OpenAPI JSON (redirect to openapi.json)
+```
 
-Tests run in parallel (MAIR-1002): there is no `#[serial]`. The tests share the seeded database of
-`get_shared_db()` and keep to rows of their own (unique markers). A test that depends on, or changes, what the
-others see (a count of administrators, the whole `users` table, a sequence reset, a migration over every account)
-takes a database of its own with `mairie360_api_lib::test_setup::isolated::isolated_db()`: a copy of the seeded
-template (about 0.2 s), dropped when the guard is dropped, whose URLs are `db.url()` (superuser, fixtures) and
-`db.url_as("<role>")`. `isolated_redis()` gives a Redis client with its own key prefix on one container shared by
-the process. Only a test that sets a process environment variable keeps `#[serial(<group>)]`. The dependencies are
-compiled with `opt-level = 3` (`[profile.dev.package."*"]`): the code of the crate stays in debug, which is what the
-coverage measures, while argon2 and the TLS stack no longer dominate the run.
+CI lints with `cargo fmt --all -- --check` and `cargo clippy -- -D warnings`.
 
-`tests/queries/mod.rs` is empty on purpose (MAIR-533): the `integration_test` binary has no test until the API gets its
-first query view, and each view then adds a `mod <name>;` there with a test against the database. An empty binary proves
-nothing; `routing_test.rs` fails when the contract has no operation, so a scaffold without routes cannot pass silently.
+Build/run:
 
-Access denials are tested, not assumed (MAIR-419): `tests/auth_gate_test.rs` checks the JWT gate in front of
-`/api` (no token, forged, expired, malformed, unknown or archived account, percent-encoded path; an HS256 token or one without Core's audience since MAIR-680). The lib answers
-`401` for a bad token and `404` for a well-signed token naming an unknown or archived account. Every new endpoint
-adds its own negative tests next to the positive ones: non-admin on an admin route, another user reading /
-modifying / deleting the resource, an id in the body that differs from the id in the URL.
+```bash
+cargo build
+cargo build --release
+source ./stack_secrets.sh && docker compose up --build --watch   # postgres, liquibase, redis, auth (hot reload), fake-resend, nginx
+```
 
-End-to-end harnesses (what CI runs on `main` after the dev release; each spins up its own stack from a
-standalone compose file, so env/image changes must be mirrored in all of them): `./integration_test.sh`
-(`docker-compose-integration.yml`, newman replaying `tests/postman/collection.json` with
-`tests/postman/environment.json`), `./security_test.sh` (ZAP), `./performance_test.sh` (k6). The
-collection is a Postman v2.1 export; `integration_test.sh` signs its EdDSA JWTs with the run's key
-(`test_secrets.sh`, the Postman sandbox cannot sign EdDSA) and the compose file passes them with `--env-var`:
-`jwt_admin` for the seeded Admin, `jwt_agent` for user 2 from `init-test.sql`, plus `jwt_forged` (Core's `kid`,
-another key) and `jwt_expired`; the pre-request script only forges `jwt_hs256`, which must be refused (MAIR-680).
-A new API only adds requests for its endpoints. `baseUrl` is
-overridden with `--env-var` by the compose file; the committed default targets `localhost:3000`.
+Probes: `GET /health` is the liveness probe (the process answers), `GET /ready` the readiness probe
+(Postgres `SELECT 1` and a Redis round trip, 2 s each, `503 Not ready: <deps>` otherwise). Both live
+at the root only, not under `/api`. At startup `main` waits for Postgres up to
+`DB_STARTUP_TIMEOUT_SECONDS` (default 60) and exits with an error if it never answers. The compose
+stacks wait on `/ready`; the chart's readiness probe must point at it too.
 
-Split of the tests (MAIR-262), the same in every API: `cargo test` (unit and handler tests) validates the code,
-newman validates that the running image works. A generated API's collection holds, for **every operation of its
-spec**, the success case and one case per documented `400` / `401` / `403` / `404` / `409` / `412`, chained in
-business journeys; `429` / `500` / `502` / `503` stay in the handler tests. Three collection-level scripts, kept
-identical in every API collection (copy them from here or from a sibling, never fork them), back it:
+The API requires `HOST`, `PORT` (dev convention: `3007`; the compose stacks use `3000` on their own
+network), `REDIS_URL`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_NAME` and `JWT_TIMEOUT`
+— all fetched with `get_critical_env_var` (panics on missing var) — plus the session keys and the
+e-mail variables below, see `docker-compose.yml` for the dev values. The Postgres URL is assembled
+by `database::pg_url::build_pg_url`, which percent-encodes user, password and database name.
 
-- the collection pre-request loads `/api-docs/openapi.json` once, and the collection test checks every answer
-  against it: documented operation, documented status, content type, and the JSON body against the response schema
-  (`$ref`s inlined). A request opts out with `pm.variables.set('openapi_contract', 'skip')`, saying why: here, the
-  `Auth` requests check the JWT gate on the bare `/api/v1/` scope, which documents no operation. **A generated API
-  points them at one of its operations and drops the opt-out**;
-- `Every secured operation refuses a missing JWT` replays every `jwt`-secured operation of the spec without a token
-  and expects a documented `401 text/plain`;
-- `OpenAPI coverage`, the last request, fails when an operation has no success case or a documented status above was
-  never answered, and when an entry of the collection variable `openapi_coverage_exceptions` (`"METHOD /path STATUS":
-  "reason"`, `2xx` for the success) is no longer needed.
+Session keys: `JWT_PRIVATE_KEY` (Ed25519 PKCS#8 PEM, `openssl genpkey -algorithm ed25519`) +
+`JWT_PUBLIC_KEY` (its public key, `openssl pkey -pubout`; a second `PUBLIC KEY` block during a
+rotation) make this API sign `EdDSA` JWTs with `kid`, `iss` `mairie360-core` (the lib's
+`SESSION_JWT_ISSUER`, unchanged so that issued tokens and the other services keep working) and `aud`
+`mairie360`; the other APIs and BFFs only get `JWT_PUBLIC_KEY`. Signing and verification are the
+lib's (`session_jwt.rs` delegates to `mairie360_api_lib::jwt_manager`). `GET /api/v1/auth/jwks`
+publishes the public keys (informational: nothing fetches it at runtime).
 
-So a new endpoint fails the integration stack until the collection tests it. `endpoints::config` registers a
-`PathConfig`: a path id that does not parse answers `400 text/plain` `Invalid path: ids are integers.` (actix answers
-`404`), and `endpoints::headers::default_headers()` gives `text/plain; charset=utf-8` to the plain-text answers that
-set no content type.
+WebAuthn: `WEBAUTHN_RP_ID` + `WEBAUTHN_RP_ORIGIN` enable passkeys (see "Passkeys" below).
 
-In those three stacks the API service is `image: ${IMAGE_REF}` (no `build:` block): CI sets `IMAGE_REF` to the
-published `ghcr.io/mairie360/<name>:dev-<sha>` image, and the scripts build `template-api:local` from
-`development.Dockerfile` when it is empty. That image is distroless (no shell, no curl), so readiness is a
-`template-ready` sidecar polling `/ready` that dependent services wait on (`service_completed_successfully`). Every
-stack sets `API_DOCS_ENABLED=true` (shared `x-common-env` anchor): without it the API serves neither Swagger UI nor
-`/api-docs/openapi.json`, which newman, ZAP and k6 read.
+Second factor key: `TOTP_ENCRYPTION_KEY` (base64 of 32 bytes, `openssl rand -base64 32`) opens the
+TOTP secrets sealed with AES-256-GCM in `user_totp`. Without it an account that has a factor cannot
+log in (`503`, never a session without the factor). It must be the key of the business API.
 
-The ZAP scan is authenticated and blocking: `security-scan` waits for the `seeder`, injects `ADMIN_JWT`
-(`sub=1`, an EdDSA token `security_test.sh` signs with the run's key, see `test_secrets.sh`) on every request
-and fails on any alert not set to `IGNORE` / `OUTOFSCOPE` in `.zap/rules.tsv` (no `-I`; the file is the same in
-every API). `-O http://<service>:<port>` is required, the spec's `servers` being unreachable from the ZAP
-container. ZAP fuzzes every field from the spec examples, so an example that does not deserialize or a `500`
-(value too long for its column, NUL byte, unmapped constraint violation) fails the job: fix the example or validate
-the input, don't silence the alert. Do not reject `<` / `>` in free text to please ZAP (MAIR-426): a value echoed
-in a JSON body served with `nosniff` is not an XSS, escaping is the front's job. If ZAP reports such a reflection,
-set that rule to `IGNORE` in `.zap/rules.tsv` with the reason, in every API.
+E-mails (`src/emails/`): every e-mail is a **published Resend template** filled in here, never a
+body written in the code (`emails::AccountEmails`, app data built by `main`, which refuses to start
+without it). The sender is always `no-reply@<EMAIL_DOMAIN>`. Variables: `RESEND_API_KEY`,
+`EMAIL_DOMAIN`, `PUBLIC_URL` (login front), optional `EMAIL_SENDER_NAME`, `MAIRIE_NAME` and
+`ADMIN_PUBLIC_URL`. Templates used: `account-password-reset`, `account-invitation`,
+`account-email-changed`, `account-login-alert`, `account-passkey-changed`, `account-session-alert`
+and `admin-session-alert` (a refresh token used again queues an alert, delivered right away and by
+the sweep `session_alerts::spawn_sweeper`, which claims rows with `SKIP LOCKED`: the business API
+may run the same sweep). The compose stacks run a fake Resend (WireMock, `tests/fake-resend/`)
+reached through `RESEND_BASE_URL`.
 
-Both the ZAP and k6 stacks carry the OpenAPI coverage gate (MAIR-194) from mairie360/CICD `tests/`, available
-as `cicd-repo/` (checked out by CI, cloned by the scripts at the pinned `cicd_version` otherwise, override with
-`CICD_VERSION`; gitignored). ZAP runs with `--hook zap_hooks.py` and fails when an operation of the served spec was
-never reached, or when an operation requiring `jwt` only got 401/403. The auth rule relies on the spec:
-`endpoints/swagger.rs::SecurityAddon` declares the `jwt` bearer scheme (the name every API uses) at the top level
-and marks every operation outside `/api/` public (`security: []`), mirroring `main.rs`.
+## Tests
 
-Session tokens (MAIR-680): only Core_API signs them, with its Ed25519 key (`EdDSA`, `kid` = RFC 7638 thumbprint,
-`iss` `mairie360-core`, `aud` `mairie360`). An API only gets `JWT_PUBLIC_KEY` (Core's public key as PEM, several
-`PUBLIC KEY` blocks during a rotation, `\n`-escaped line breaks accepted) and checks them with the lib.
-Since lib 6.0.0 `JWT_PUBLIC_KEY` is required, `JWT_SECRET` is no longer read and every HS256 token is refused.
-The lib refuses to start without `JWT_PUBLIC_KEY` or with its committed test key. Tests sign their tokens like Core with the lib's test key
-pair (`tests/session_tokens/`, the process only holding `JWT_PUBLIC_KEY`); `tests/mair_680_jwt_config.rs` checks the
-public key alone is a valid configuration.
+```bash
+cargo test                                   # all tests (needs Docker: Postgres and Redis testcontainers)
+cargo test --test mair_1237_contract_parity  # contract tests, no Docker
+```
 
-- The dev stack (`docker-compose.yml`) defaults `JWT_PUBLIC_KEY` to the public half of the lib's test key pair
-  (`test_setup::http_setup::TEST_JWT_PUBLIC_KEY`) with `JWT_ALLOW_WEAK_SECRET: "true"`, which only that stack sets.
-  To call it, sign a token with the matching private key (in a subshell, so the keys do not stay exported):
+The handler tests (`tests/endpoints/`) run the real routes on a database of their own (see
+"Integration tests need Docker" below). Three things are specific to this repo:
 
-  ```bash
-  (export JWT_PRIVATE_KEY="$(openssl pkey -inform DER -in ~/.cargo/registry/src/*/mairie360_api_lib-4.5.0/src/test_setup/fixtures/session_test_key.der)"
-   export JWT_PUBLIC_KEY="$(printf '%s\n' "$JWT_PRIVATE_KEY" | openssl pkey -pubout)"
-   source ./test_secrets.sh && sign_jwt 1 admin 3600)
-  ```
-- The test stacks (integration, ZAP, k6, GDPR marker) require `JWT_PUBLIC_KEY` (`${JWT_PUBLIC_KEY:?…}`): their
-  `*_test.sh` script sources `test_secrets.sh`, which generates a fresh Ed25519 key pair per run, exports the public
-  key and signs the runners' tokens with the private one like Core does (`sign_jwt <sub> <role> <ttl> [key]`,
-  `sign_jwt_file` for k6, whose WebCrypto cannot sign Ed25519). The private key never reaches the API and nothing is
-  committed: run the scripts rather than `docker compose up` on those files.
+- **Fixtures instead of the business routes.** The accounts are inserted in SQL
+  (`tests/common/users.rs`, or a local `create_account`); the query views of the business API a
+  test needs live in `tests/common/fixtures/`; a second factor is enrolled with
+  `enrolment::two_factor::{start_enrolment, confirm_enrolment}`, a passkey registered with
+  `enrolment::passkey::{start_registration, finish_registration}`, the policy written in SQL, an
+  e-mail change recorded with `email_change::publish`.
+- **A probe route for the JWT guards.** This API has no protected route, so the tests that check
+  what a session JWT is worth (refused after a logout, after a refresh replaced it, when forged)
+  mount `GET /api/v1/probe` behind `JwtMiddleware` + `session_guard`, the guards every other
+  service uses.
+- **The internal routes** are called with `tests/common/internal.rs` (`internal_post`,
+  `internal_token`).
 
-`load-test.js` is built on `coverage.js`: one handler per operation (`"METHOD /path"`), k6 aborts at init
-otherwise; the spec it reads is the one served by the image under test, saved into the `openapi-spec` volume by
-`template-ready`. Same shape as the five APIs (MAIR-195): the spec is split by HTTP method into a `reads` scenario
-(GET, ramp up to 20 VUs, against fixtures created in `setup()` and removed in `teardown()`) and a `writes` scenario
-(every other method, 2 VUs, each handler creating what it needs through `fixture()` and deleting it afterwards, so
-handlers are order-independent), one `p(95)` threshold per `op` tag (200 ms reads, 500 ms writes) and
-`http_req_failed < 1%`. k6 waits for the `seeder`, which runs with `ON_ERROR_STOP`. **Adding an endpoint = adding
-its handler in `load-test.js`** (`readHandlers` or `writeHandlers`), nothing to do for ZAP. Seed in `init-test.sql`
-the rows the spec's path examples point at (ZAP builds its requests from them) and only what the API cannot create.
+End-to-end tests (staging gates and nightly rehearsal, need Docker + GHCR pull access):
 
-Every leaf handler is mounted as `#[get("/")]` (etc.) inside its segment scope, so its URL ends with `/`: its
-`#[utoipa::path]` must say `path = "/"` when the parent `doc.rs` nests it without a trailing slash, otherwise the
-spec documents a URL actix answers `404` to. `tests/routing_test.rs` checks every published operation against the
-mounted routes and catches it.
+```bash
+./integration_test.sh    # docker-compose-integration.yml: full stack + newman replaying tests/postman/collection.json
+./security_test.sh       # docker-compose-security.yml: full stack + ZAP scan of /api-docs/openapi.json
+./performance_test.sh    # docker-compose-performance.yml: full stack + k6 (load-test.js)
+```
 
+The service under test in these stacks is `image: ${IMAGE_REF}` (no `build:` block). CI sets
+`IMAGE_REF` to the published `ghcr.io/mairie360/auth-api:dev-<sha>` image; when it is empty the
+scripts build `auth-api:local` from `development.Dockerfile` first. That image is distroless, so
+readiness is an `auth-ready` sidecar polling `/ready`.
 
-Personal data stays out of the logs (MAIR-290): `request_log::request_logger()` replaces actix's
-`Logger::default()` (whose `%r` logs the query string), and a log describes an error by its type and
-context, never by the value it received. `gdpr_marker_test.sh` (`gdpr-marker.yaml` +
-`docker-compose-gdpr-marker.yml`, engine in mairie360/CICD `tests/gdpr/marker`, run by CICD's
-`gdpr_marker` job on the staging image) plays a journey with a marker user and fails when one of its
-values reaches a container log: a new API replaces the template's two steps with its own flows,
-deliberate errors included.
-## Layout
+The integration, performance and GDPR stacks also run **`core`**, the published
+`ghcr.io/mairie360/core-api:${UPSTREAM_TAG:-dev}` image, on the same database and Redis: it stands
+for the business API. The collection, `load-test.js` and the GDPR journey create and archive their
+accounts, enrol second factors and write the policy through it (`coreUrl` / `CORE_URL` / `target:
+core`), then exercise this API. That image still carries its own copy of the authentication
+routes, which nothing here calls; replace it by the single API once it exists.
 
-- `src/main.rs` starts logs and traces with the lib's `init_telemetry`, builds `AppState` from `REDIS_URL` +
-  `DB_*` (the Postgres URL goes through `database::pg_url::build_pg_url`, which percent-encodes user, password and database name), serves Swagger UI at
-  `/swagger-ui/` and the spec at `/api-docs/openapi.json` (the ZAP scan target) only when `API_DOCS_ENABLED=true`
-  (never in production: consumers use the published package), mounts the public probes and
-  `endpoints::config` under `/api` wrapped in the lib's `JwtMiddleware` and, inside it, in `rate_limit_middleware` (per user: `RATE_LIMIT_PER_SECOND`, default 20, `0` disables it, `RATE_LIMIT_BURST`, default 50, `429` with `Retry-After`, counters per pod; the ZAP, k6 and GDPR stacks disable it; `RateLimitAddon` in `swagger.rs` documents the `429`). On a `429` the lib logs the limiter key at `warn` (`User(<internal id>)`, or the address of an anonymous caller): kept on purpose, a pseudonymous id lets operations spot who loops; logs are internal and short-lived.
-- `src/endpoints/health.rs`: `GET /health` is the liveness probe (always `200 OK`, no dependency checked, so a
-  Postgres outage does not restart every pod); `GET /ready` is the readiness probe (`SELECT 1` through
-  `database::ping` and a Redis read, 2 s timeout each, `503 not ready: <deps>` otherwise). Point Kubernetes'
-  `livenessProbe` at the first and `readinessProbe` at the second. At startup `main.rs` waits for Postgres
-  (`health::wait_for_postgres`, 10 tries about 30 s in all) and exits with an error when it never answers: the lib
-  would otherwise start without a pool and answer `500` to everything (MAIR-423). Since `mairie360_api_lib` 3.0
-`AppState::new` itself panics when Postgres stays unreachable for `DB_CONNECT_TIMEOUT` seconds, so a state cannot
-be built on an unreachable database (`tests/health_test.rs::startup_refuses_an_unreachable_postgres`). Redis stays optional at startup
-  (the cache degrades to Postgres), `/ready` still reports it.
-- `src/endpoints/` mirrors the URL path: each node has `mod.rs` (`config()`), and leaves have
-  `endpoint.rs` (handler + `trigger_*` + error enum implementing `ResponseError` and
-  `From<ApiLibError>`), `view.rs` (DTOs, private fields + getters) and `doc.rs` (utoipa), nested
-  up to `endpoints/swagger.rs::ApiDoc` (prefix `/api/v1`).
-- `src/endpoints/validation.rs`: request views with text fields implement `Validate` (length matching the
-  Postgres column, no control character; `<`, `>` and `&` are legitimate text) and handlers extract them with
-  `ValidatedJson` / `ValidatedQuery` instead of `web::Json` / `web::Query`, which answer `400` naming the field.
-  Map the lib's `DbError::ForeignKeyViolation` / `UniqueViolation` to `4xx`, never `500`: call
-  `endpoints::db_error::classify_db_error("<resource>/<op>", &e)` and map each `DbFailure` (`NotFound`, `Conflict`,
-  `InvalidReference`, `Internal`) to a variant of the handler's error enum. Never `.map_err(|_| ...)`: the
-  helper logs the cause, `Internal` at `error` (MAIR-421).
-- Logs go through `tracing`, set up by the lib's `init_telemetry` (see "Logs and observability" below), which
-  also carries actix's request log. No `println!` / `eprintln!` in new code. Responses carry
-  `X-Content-Type-Options: nosniff` (`DefaultHeaders` in `main.rs`).
-- Ids: path and body ids are `u64` in the API and `INT4` in Postgres. Convert with the lib's `id_to_sql` /
-  `id_from_sql` (or `i32::try_from` answering `400`), never `as i32`: `2^32 + 1` would wrap to `1` and alias
-  another row (MAIR-422). `lib.rs` and `main.rs` deny `clippy::cast_possible_truncation`, `cast_possible_wrap`
-  and `cast_sign_loss`, so `cargo check_code` refuses the cast; do not silence them.
-- Lists are bounded (MAIR-425): a list route takes `endpoints::pagination::PageParams` (`limit` 1-500, default
-  100, `offset`) and runs `LIMIT` / `OFFSET` from `page()`, answering the page plus `total`; a feed that grows
-  forever (messages, history) pages by cursor instead; a time-range query caps the width of the range. Rate
-  limiting is not done per API: every call comes from a BFF, so a per-IP limit here would throttle all users at
-  once. It belongs to the ingress / BFF layer.
-- `src/database/<resource>/<op>/view.rs`: query views implementing `ApiRequestDto`, run through
-  `state.get_smart_db()`. `fetch_one`/`fetch_all` SQL must return one JSON column
-  (`SELECT to_jsonb(t) FROM (...) t`).
-- A write spanning several queries, and an access check followed by the action it guards, runs in one
-  transaction (MAIR-420): `let mut tx = state.get_smart_db().begin().await?;`, the queries on `tx`, then
-  `tx.commit().await?`. An early `?` drops `tx` and rolls back what already ran; never compensate by hand with a
-  `DELETE` whose error is ignored. A single CTE statement is fine too. `tests/transaction_test.rs` is the example.
+`stack_secrets.sh` (sourced by the `*_test.sh` scripts) gives each run a random Ed25519 key pair, a
+`TOTP_ENCRYPTION_KEY`, an `INTERNAL_API_TOKEN` and signs `ADMIN_JWT` (`sub=1`, `role=admin`, 4 h):
+no key or token is committed, and the compose files refuse to start without them. The newman
+sandbox cannot sign Ed25519, so the integration stack runs a test-only signer (`jwt-signer`,
+`tests/postman/jwt-signer.js`) for the JWTs the collection forges (`jwtSignerUrl`).
 
-## Logs and observability (MAIR-503)
+Newman collection (`tests/postman/collection.json`, variables in `environment.json`): for **every
+operation of the spec**, its success case and one case per documented `400` / `401` / `403` / `404`
+/ `409` / `412`, chained in journeys. Its collection-level scripts load `/api-docs/openapi.json`
+once (the stack sets `SWAGGER_ENABLED=true`), check every answer of the API under test against it
+(the requests sent to `coreUrl` and the `/internal/` routes are left out), and the last request
+`OpenAPI coverage` fails when an operation or a documented status was never answered, or when an
+entry of `openapi_coverage_exceptions` is no longer needed. The public routes are rate limited per
+address: each request announces its own documentation address in `X-Forwarded-For` (newman sits on
+the trusted docker network), and the collection must be replayed on a fresh stack.
 
-Logs and traces come from `mairie360_api_lib::logging::telemetry` (feature `otel`), shared by every API: `main.rs`
-only calls `init_telemetry("template-api")` (`change api name`: the API's service name, e.g. `project-api`) first
-thing and keeps the guard until exit. Read the lib for the details.
+`load-test.js` is built on the shared coverage module of mairie360/CICD (`tests/k6/coverage.js`):
+one handler per operation of the served spec, k6 aborts at init otherwise
+(`tests/k6_coverage_test.rs` checks it without Docker). `reads` covers the probes and the JWKS,
+`writes` the sign-in flows on throwaway accounts, `policy` (alone, at the end) the routes that
+depend on the two-factor policy, `login_rush` the morning rush. **Adding an endpoint = adding its
+handler in `load-test.js`** and its cases in the collection.
 
-- Logs on stdout in the format of every API: coloured text (`RUST_LOG`, default `info`), one JSON object per line
-  with `LOG_FORMAT=json`. The request root span is hidden from them (it holds the client address and query string).
-- Traces over OTLP/HTTP, opt-in: nothing is exported unless `OTEL_EXPORTER_OTLP_ENDPOINT` (or
-  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set, `OTEL_SDK_DISABLED=true` forces it off, a failing exporter is
-  logged and never stops the API. The endpoint is an agent relaying to Scaleway Cockpit (OTel Collector or Grafana
-  Alloy, e.g. `http://alloy:4318`); `OTEL_SERVICE_NAME` defaults to the name given to `init_telemetry`. The
-  commented block of `docker-compose.yml` shows the variables.
-- `main.rs` wraps the app in the lib's `TracingLogger` next to the request log (`middleware::Logger`, kept), so
-  requests refused by `JwtMiddleware` get a span too. Root spans are named `<METHOD> <route pattern>` and continue
-  an incoming `traceparent`. The SQL appears as span **events** (`db.statement` with `$n` placeholders, never the
-  values). The lib's `Redact` drops `http.client_ip` and the query string before export: build test providers with
-  `telemetry::tracer_provider`, never `SdkTracerProvider::builder()`.
-- Never add `opentelemetry*` / `tracing-actix-web` / `tracing-opentelemetry` to `Cargo.toml`: use the lib's
-  re-exports (`telemetry::opentelemetry`, `telemetry::opentelemetry_sdk`), its versions are coupled.
-  `tracing-subscriber` is only a dev-dependency, for the test subscriber.
-- `tests/telemetry_test.rs` asserts the span of a request through `TracingLogger` and the JWT gate (status, route,
-  continued trace id, no query string, no client address) and of a `401`. A new API points it at one of its routes
-  and also checks the SQL events (see Project API's `tests/endpoints/telemetry.rs`); the redaction of logs and spans
-  is tested in the lib.
+`tests/routing_test.rs` checks that every `/api/v1` operation published by `ApiDoc` hits a mounted
+actix route; `tests/operation_ids_test.rs` fails when two operations share a client name (orval
+names the generated functions after the `operationId`).
 
-## CI and Renovate
+GDPR: `gdpr-marker.yaml` (marker journey, `gdpr_marker_test.sh`) and `gdpr-simulation.yaml`
+(`gdpr_simulation_test.sh`) play the sign-in flows with unique values, then search the logs of
+every container for them. The PR checklist (`.github/workflows/gdpr-pr.yml`) needs the "Personal
+data" section of the PR description answered.
 
-`.github/workflows/cicd.yml` calls `mairie360/CICD` `APIs_cicd.yml` on pull requests (lint, build, tests) and
-on pushes to `main` (plus releases and the three stacks). Its `integration_tests`,
-`integration_and_security` and `performance_isolated` jobs run the three `*_test.sh` scripts with
-`IMAGE_REF` set to the `dev-<sha>` image published by `release-dev`; no Postman variable or secret is needed. `renovate.json` deliberately
-overrides the org preset to automerge everything (majors, 0.x, prod `Dockerfile`) with
-`ignoreTests: true` and `platformAutomerge: false`, so PRs merge even when CI fails. That is
-template-only: real APIs keep the standard config (org preset + `cicd_version` custom manager),
-and the README tells new APIs to swap it back. Don't propagate the automerge-all file to siblings.
+## Architecture
 
-`auto-approve.yml` calls the reusable auto-approval of mairie360/CICD (same tag on `uses:` and `cicd_version`), which approves a Renovate PR only while Renovate alone wrote and pushed it and takes the approval back after any other push; `pull-requests: write` only (`tests/mair_685_auto_approve.rs`). Both `Dockerfile`s pin their base
-images by digest (`tests/dockerfile_test.rs` enforces it) and build with `--locked`; the production one builds
-the dependencies in their own cached layer first (MAIR-427). Every advisory ignored in `.cargo/audit.toml` carries
-a comment saying why it does not apply and when to drop it: no bare ignore, and a patched version is taken with
-`cargo update -p <crate>` rather than ignored.
+### Two parallel trees: `database/` and `endpoints/v1/`
+
+Business logic is split into two mirrored trees under `src/`, one per resource/action:
+
+- `src/database/<domain>/<action>/` — the DB access layer, one folder per query:
+  - `mod.rs` — re-exports the view types (`pub use view::…`)
+  - `view.rs` — a `*QueryView` implementing `mairie360_api_lib::database::db_interface::ApiRequestDto`:
+    `query_sql()` returns the SQL with `$n` placeholders, `query_params()` the bound `QueryParam`s
+    (ids go through `crate::database::ids::id_to_sql` for INT4 columns, which saturates at
+    `i32::MAX`, and `id_to_sql_i64` for INT8 ones, e.g. `RemoveAccessQueryView`). Two separate cache
+    mechanisms: `cache_key` / `cache_ttl` cache this view's own result in `SmartDatabase`, while
+    `invalidated_read_caches` bumps the namespaces of the lib's `ReadCache` (`cached(&key, …)`)
+    after a write; one never invalidates the other. A `*QueryResultView` (`serde::Deserialize`)
+    for the row, usually read as one JSON object (`SELECT row_to_json(t) FROM (…) t`).
+  There is no per-query `query.rs` any more: the views are executed by the lib's `SmartDatabase`.
+
+- `src/endpoints/v1/<domain>/<action>/` — the HTTP layer, same triad idea:
+  - `endpoint.rs` — the actix handler (`#[get]`/`#[post]`/etc + `#[utoipa::path]`), an `*Error` enum
+    implementing `ResponseError` for domain-specific failure→status mapping, and the handler logic that calls
+    a `database::` view through `state.get_smart_db()` (`fetch_one` / `fetch_all` / `fetch_scalar` /
+    `execute`, `begin()` for a transaction) where `state: web::Data<AppState>`
+  - `view.rs` — request/response DTOs (`serde` + `utoipa::ToSchema`)
+  - `doc.rs` — a `#[derive(OpenApi)]` struct listing that endpoint's paths/schemas, aggregated upward into a
+    per-domain doc, ultimately into `endpoints::swagger::ApiDoc`
+
+Request bodies and query strings are extracted with `endpoints::validation::{ValidatedJson, ValidatedQuery}`
+instead of `web::Json` / `web::Query`: the view implements `Validate` (length matching the Postgres column, no
+control character, e-mail / phone format; `<` and `>` are accepted) and an invalid value answers
+`400` naming the field before the handler runs. Document the rules in the view's `#[schema]` and the handler's
+`400` response.
+
+When adding a new endpoint, follow an existing sibling (e.g. `src/endpoints/v1/auth/login/` +
+`src/database/auth/login/`) rather than inventing a new shape.
+
+### Routing
+
+`main.rs` mounts `/health` and `/ready` unauthenticated, Swagger UI + `/api-docs/openapi.json` only
+when `SWAGGER_ENABLED=true` (set in the dev and test stacks, never in production), the internal
+routes (`endpoints::internal::config`, behind their own guard), `public_config` (the refresh, which
+must not go through `JwtMiddleware`: it is used when the JWT has expired) and `endpoints::config()`
+under `/api`, wrapped in `mairie360_api_lib::security::JwtMiddleware` and `session_guard`. Every
+`/api/v1/auth/*` path is a public path of the middleware (`is_public_path`): the guards stay as a
+safety net for a route added outside `/auth`.
+
+### State, DB and Redis
+
+`AppState` (`mairie360_api_lib::state`) is built once in `main.rs` from `REDIS_URL` and the Postgres URL
+(`database::pg_url`) and shared via `web::Data`. `state.get_smart_db()` is the only way to the database: a
+`SmartDatabase` around the lib's `sqlx` pool (sized by the `DB_POOL_*` variables, see "Postgres pool
+settings") that runs `ApiRequestDto` views, maps errors to `DbError` (`ApiLibError::Database`) and keeps the
+directory read cache. `state.get_redis()` gives the Redis client (session revocation list, readiness probe,
+the realm console's single-use links).
+
+`sqlx` is a direct dependency only to read the SQLSTATE of a `DbError::Sqlx` (same version as the lib, no
+default features); the tests enable its Postgres driver. `tokio-postgres` is still listed in `Cargo.toml`
+but no source file uses it.
+
+### Database errors and logs
+
+Never `map_err(|_| …)` a database error. `endpoints::db_error::log("<what the handler was doing>", &e)`
+logs it through `tracing` and returns its `DbFailure`: `Conflict` (unique constraint → `409`), `NotFound` (no row
+or foreign key → `404`), `Invalid` (SQLSTATE `22xxx` / `23xxx` → `400`), `Unavailable` (pool down → `503`),
+`Internal` (anything else → `500`). Map the kinds the endpoint documents, answer the others with its generic `500`,
+and never send the Postgres message to the client. Logs go through `tracing` (`tracing::error!` / `warn!`, no
+`eprintln!` outside `src/bin/`): the lib's `init_telemetry("auth-api")` always installs the stdout layer
+(filtered by `RUST_LOG`, default `info`), with the OTLP export on top when it is enabled.
+
+### Multi-statement writes
+
+A handler that checks then writes, or writes several rows, runs them in one transaction
+(`state.get_smart_db().begin()`, committed explicitly; dropping it rolls back) or in one CTE
+statement. The first read of a transaction locks what the checks depend on (`LockRoleQueryView`,
+`IsUserActiveQueryView::locked`, `FOR UPDATE OF ac` in `GetAccessEntryQueryView`). Password changes
+revoke the sessions in the same transaction through `session_revocation::revoke_all_user_sessions_in`
+and publish them to Redis only after the commit. `tests/endpoints/transactions.rs` checks the rollbacks.
+
+### Second factor
+
+TOTP (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step) plus 10 single-use backup codes, all in `second_factor.rs`
+(primitives, no I/O), `two_factor.rs` (service: verification, anti-replay by `user_totp.last_used_step` spent
+with an atomic `UPDATE … RETURNING`, backup codes stored as Argon2 hashes) and `database/second_factor.rs`
+(query views). Routes: `/user/me/2fa/` (status, `setup`, `confirm`, `disable`, `backup-codes`), `POST
+/auth/login/2fa` and the administrator reset `DELETE /admin/users/{userId}/2fa` (revokes the sessions, `AUDIT`
+log line). A password login on a protected account answers `202 {"status":"2fa_required","token"}` with **no
+session**; the token lives in Redis (`2fa_login/<token>`, 5 minutes, burnt after 5 wrong codes) and opens no
+route. `reset_password` goes through the same second step: owning the mailbox is not a second factor.
+Redis `secure_set_ex` only writes an absent key (`SET NX`); use `set_ex` to overwrite.
+
+Races of the second factor, each pinned by a `mair_805_*` test of `tests/endpoints/second_factor.rs`:
+the login token carries its absolute `expires_at` (a wrong code rewrites the counter with what is left of the TTL, it
+never renews it: the lib's `Redis` has no `KEEPTTL`), it is spent by one `SET NX` on `2fa_spent/<token>` (no
+`GETDEL` in the lib), the anti-replay step and the confirmation are written `WHERE secret_encrypted = <the secret that
+was checked>`, `issue_backup_codes` locks the account row first, and the second step writes the session in a transaction
+that holds `FOR SHARE` on the factor (`LockActiveTotpQueryView`): the administrator reset (`DELETE FROM user_totp`) waits
+for it, then revokes that session too. The revocation list publication has no outbox: the table is the retry state,
+`DELETE /admin/users/{id}/2fa` republishes every session revoked within `JWT_TIMEOUT`
+(`RecentlyRevokedSessionsQueryView`) and answers `503` when Redis refuses, so repeating the call is effective.
+`reset_password` checks that the instance can verify the account's factor **before** it changes anything.
+
+### Mandatory second factor
+
+The instance policy is the single row of `two_factor_policy` (Database 3.6.0: `required`, `totp_allowed`,
+`passkey_allowed`, `backup_codes_allowed`), read and written by this API alone (`database/two_factor_policy.rs`,
+`two_factor::load_policy`), changed by administrators through `GET` / `PUT /api/v1/admin/two-factor-policy` (every
+change is audited by a trigger in `two_factor_policy_audit_log`, plus an `AUDIT:` log line). `passkey_allowed: true`
+is refused (`400`) while the instance has no WebAuthn configuration (`Passkeys` app data); at least one mode must stay allowed.
+A factor whose mode was removed does not count (`verify_code_under_policy`: TOTP refused when `!totp_allowed`, a backup
+code when `!backup_codes_allowed`). With `required` and no usable factor, `login` and `reset_password` open **no
+session** and answer `202 {"status":"2fa_setup_required","token","policy":{totp_allowed,passkey_allowed,backup_codes_allowed}}` (the policy lets the
+Login screen offer only what is allowed; `2fa_required` carries none); the token lives in Redis (`2fa_setup/<token>`,
+5 minutes, burnt after 5 wrong codes) and only opens the public `POST /auth/2fa/setup {token}` (secret + `otpauth_uri`,
+the same enrolment as `/user/me/2fa/setup`) and `POST /auth/2fa/confirm {token, code}` (activates the factor, opens the
+session like a login and returns the ten backup codes once). `POST /user/me/2fa/disable` answers `403` while the policy is
+`required`. The policy table has no foreign key on purpose: the test tooling truncates `users` with CASCADE.
+`load-test.js` runs the four operations in an isolated one-iteration `policy` scenario (a mandatory policy would make every
+other login answer 202) and restores the optional policy.
+
+### Passkeys
+
+WebAuthn through `webauthn-rs` (`src/passkeys.rs`, relying party built by `Passkeys::from_env`): `WEBAUTHN_RP_ID` (the
+site's registrable domain, e.g. `mairie360-eip.fr`) and `WEBAUTHN_RP_ORIGIN` (the origins the browser signs for, comma-separated: passkeys are registered from the settings front
+and used from the login front, e.g. `https://login.mairie360-eip.fr,https://settings.mairie360-eip.fr`) must be set **together**; with neither, `main.rs` registers no `Passkeys`, the passkey
+routes answer `503` and `PUT /admin/two-factor-policy` refuses `passkey_allowed: true`. Passkeys are discoverable
+(resident) credentials (the options sent to the browser carry `residentKey: "required"`, added in `require_resident_key` because `webauthn-rs` only exposes it for attested registrations; the software authenticator of the tests cannot hold one, so `for_software_authenticator` lowers it), user verification required, no attestation (synchronised passkeys are accepted). The key of an
+agent is stored as the `webauthn-rs` `Passkey` JSON in `user_passkeys` (Database 3.7.0, one row per passkey, `credential_id`
+unique, `ON DELETE CASCADE`); the user handle given to the authenticator is a v5 UUID of the user id (`user_handle`).
+Ceremonies live in Redis, two minutes, read once (`passkeys::begin_*` / `take_*`: the first attempt burns them, right or
+wrong). Routes: public `POST /auth/passkey/options` (challenge, no account named: nobody can be enumerated) and
+`POST /auth/passkey/setup/options` + `POST /auth/passkey/setup` (mandatory enrolment by passkey: the `2fa_setup_required` token is the credential, the ceremony is kept per account, a refused answer counts like a wrong code and the token is burnt at the fifth, success spends the token, opens the session like `login`, sends the security e-mail and issues no backup codes), `POST /auth/passkey` (identifies the account by the passkey, checks the handle belongs to it, verifies origin / `rpId` /
+signature / counter, moves the counter forward, opens the session exactly like `login`; **every** refusal is the same
+`401`, an unknown or archived account included); authenticated `GET /user/me/passkeys/` (never the key),
+`POST /user/me/passkeys/options/`, `POST /user/me/passkeys/` (label + answer, `201`), `PATCH /user/me/passkeys/{id}/` (
+`{label}`, `200` with the passkey, no e-mail; the Login screen registers first, then saves the name the agent keeps, the manager by
+default) and `DELETE /user/me/passkeys/{id}/` (own passkeys only, another account's is `404`). A passkey is a complete sign-in (it counts as both factors, so it
+satisfies a mandatory policy); The name of the manager (`user_passkeys.provider`, Database 3.10.0) is deduced at registration from the AAGUID of the attestation object (`passkey_managers.rs`: CBOR `authData`, table = the community list `passkey-authenticator-aaguids`, names as published; an all-zero, absent or unknown AAGUID gives `null`) and returned as `provider` by the registration and the list, so the front can offer it as the name of the passkey. The password sign-ins (`POST /auth/login` and `/auth/login/2fa`) also answer `passkey_offer: { allowed, registered }` (not `passkey`: the GDPR contract check refuses response fields named after the credentials column `user_passkeys.passkey`) (`allowed` = relying party configured and policy accepts passkeys, `registered` = the account has one) so the login screen can propose a passkey; a failed lookup reads as nothing to propose and never blocks the sign-in, and a sign-in by passkey carries no `passkey_offer` field. `passkey_allowed = false` answers `403` on every passkey route. Adding or removing one sends
+the security e-mail `account-passkey-changed` (`emails::PasskeyChangedEmail`: `USER_FIRST_NAME`, `CHANGE` = `ajoutée` /
+`supprimée`, French because the template cannot branch, `PASSKEY_LABEL`, `DEVICE`, `DATE`, `IP_ADDRESS`, optional `MAIRIE_NAME`); that Resend template must be
+published before deploying, and a failed e-mail never undoes the change. The sign-in shares the `login_per_ip` budget, the
+authenticated routes `second_factor_per_user`. Tests use the software authenticator of `webauthn-authenticator-rs`
+(`tests/endpoints/passkeys.rs`): it only signs for a listed credential and returns no user handle, so the test names the
+credential and sets `userHandle` as a browser would. The newman journey cannot sign (no authenticator in the sandbox): it
+covers the challenges, the refusals and the policy gate, and the `201` / `204` / `409` (and the `200` of the rename) stay in the coverage exceptions.
+`load-test.js` runs the non-read passkey handlers in the isolated `policy` scenario (passkeys are refused by default).
+
+### Sessions / auth flow
+
+Login (`endpoints/v1/auth/login/endpoint.rs`) always checks the password first (archived and
+passwordless accounts answer the same `401`, after the same argon2 work). On a user's first connection a
+**correct** password returns `412 Precondition Failed` with a one-time token (stored in Redis) instead of
+logging in, forcing a password change via `force_change_password`. On success it issues a JWT
+(`session_jwt::generate_session_jwt`) plus an opaque refresh token: only its SHA-256 digest is stored in
+`sessions.token_hash` (`refresh_token::hash`), and `POST /sessions/refresh` rotates it (the JSON body returns
+the new token, the old one stops working). Hash any refresh token before handing it to a session query view.
+Database keeps every hash a rotation replaced (`session_replaced_refresh_tokens`, filled by a trigger, until the
+session ends). A refresh token that matches no current token goes to Database's `report_refresh_token_reuse()`
+(`database::sessions::report_refresh_token_reuse`) with the client address and the device (`device_info` of the body,
+the request's `User-Agent` otherwise). Replaced less than `REFRESH_REUSE_GRACE_SECONDS` ago (10 s on the Postgres clock)
+while the session is active, it is a concurrent renewal by another front: `409` `refresh_superseded`, nothing changes,
+and the front reads the cookie the other renewal set. Later, Database logs `REFRESH_REUSE` in `connection_logs`, revokes
+the session and queues one `certain` alert (e-mailed like the stolen-session alerts below); the refresh handler
+publishes the session to the Redis revocation list (retried 3 times, then a `[CRITICAL]` audit log), logs an `audit`
+event (`refresh_token_reuse`, never the token), and the answer is the same `401` as for an unknown token. The rotation
+still writes `previous_token_hash` / `rotated_at` for the this API release they replace.
+
+Session state (`mairie360_api_lib` 5.1.0): every JWT this API issues (`login::finish_session`, so every sign-in path,
+and the refresh) is published as the active token of its session with `session_jwt::publish_active_token`
+(`session:<sid>` = SHA-256 of the JWT, user id, address; TTL `JWT_TIMEOUT` clamped to 15 minutes by the lib), and
+`session_revocation::publish_revoked_session` writes the `revoked` state with `revoked:<sid>` (`mark_session_revoked`).
+The lib's middleware then accepts the current JWT of a session without any database query, refuses the JWT a refresh
+replaced (`401 Replaced token`) and, when the key is missing, asks Database's `session_state()` and caches the answer. A
+failed publication fails the sign-in (`500`) or the refresh (`503`, the rotation is rolled back, the refresh token sent
+stays valid): a JWT Redis does not know would be refused as replaced. With a `JWT_TIMEOUT` above 15 minutes the
+replaced token is only refused while the key lives. Every API role needs `~session:*` in the chart's Redis ACL
+(`tests/common/acl_redis.rs` mirrors it). Tests: `tests/endpoints/mair_772_session_state.rs`.
+
+The JWT claims (`session_jwt::SessionClaims`) are `sub`, `exp`, `sid` (session id) and
+`role` (the user's role, one per user empty string when none); the `EdDSA` tokens also
+carry `iss` and `aud`.
+`session_jwt::user_role_name` reads it at every login (password, reset password) and every refresh,
+so a role change reaches the JWT at the next refresh only. The BFFs read the role from the token (`bffs_lib`
+`sessionRole`) instead of calling `/user/me/`; older JWTs may have an empty `role`. There is no
+`roles` claim any more (tokens signed with one still decode: unknown claims are ignored).
+
+Argon2: hash and verify passwords through `crate::passwords::{hash, verify}`, which run on actix's
+blocking pool (`web::block`), never by calling `mairie360_api_lib::password::{hash_password, verify_password}` from a
+handler: inline, each hash blocks the worker thread and every request queued on it.
+
+Security knobs, all optional:
+
+- `TRUSTED_PROXIES` (`client_ip.rs`): comma-separated addresses / CIDR ranges whose `X-Forwarded-For` /
+  `Forwarded` is trusted; loopback + private ranges by default, empty string = trust none. Read client
+  addresses with `client_ip::client_ip`, never `realip_remote_addr()`.
+- `RATE_LIMIT_ENABLED=false` (`rate_limit.rs`) turns off the in-memory per-replica budgets of login,
+  forgot/reset/force_change_password, refresh and the current-password check of
+  `PATCH /user/me/` (per user) (`429` + `Retry-After`). A new route that checks a password
+  spends `password_check_per_user` before comparing the hash. Handlers take
+  `Option<web::Data<RateLimits>>`; tests that do not register it are not limited.
+
+### Database schema
+
+Postgres schema is **not** managed in this repo — it lives in a separate Liquibase migrations image
+(`ghcr.io/mairie360/liquibase-migrations`, run as the `liquibase` service in `docker-compose.yml`) applied
+against the `ghcr.io/mairie360/database` image; its source is `../../Devops/Database`.
+
+### Logs and observability
+
+Logs and traces come from `mairie360_api_lib::logging::telemetry` (feature `otel`), shared by every
+API:
+`main.rs` only calls `init_telemetry("auth-api")` and keeps the guard. Read the lib for the details.
+
+- Logs on stdout in the format of every API: coloured text (`RUST_LOG`, default `info`), one JSON
+  object per line with `LOG_FORMAT=json`. They are always on: the handlers report their
+  database errors through `tracing`, export or not. The request root span is hidden from them (it
+  holds the client address and the query string).
+- Traces over OTLP/HTTP (protobuf), opt-in: nothing is exported unless
+  `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set,
+  `OTEL_SDK_DISABLED=true` forces it off, a failing exporter is logged and never stops the API. The
+  endpoint is an agent relaying to Scaleway Cockpit (OTel Collector or Grafana Alloy, e.g.
+  `http://alloy:4318`, `/v1/traces` is appended); `OTEL_SERVICE_NAME` defaults to `auth-api`,
+  `OTEL_EXPORTER_OTLP_HEADERS` carries a token when the endpoint needs one.
+- `main.rs` wraps the app in the lib's `TracingLogger` (outermost, so requests refused by the JWT /
+  session guards get a span too; there is no `middleware::Logger`). Root spans are named
+  `<METHOD> <route pattern>`, carry `http.*` attributes and continue an incoming `traceparent`.
+- No personal data leaves in a span: the lib's `Redact` span processor drops `http.client_ip` and
+  the query string of `http.target` (directory search terms) before the export. Build test
+  providers with `telemetry::tracer_provider(processor, "core-api")`, never
+  `SdkTracerProvider::builder()`, so the redaction always applies.
+- The SQL of `mairie360_api_lib` (sqlx) appears as span **events** (`db.statement` with `$n`
+  placeholders, never the bound values, plus `elapsed` and the row counts), not as child spans:
+  sqlx reports statements as `tracing` events of the `sqlx::query` target. Real `db` spans need a
+  change in `API_lib`.
+- Never add `opentelemetry*`, `tracing-opentelemetry` or `tracing-actix-web` to `Cargo.toml`: use
+  the lib's re-exports (`logging::telemetry::{opentelemetry, opentelemetry_sdk, TracingLogger}`),
+  their versions are coupled and bumped in the lib. `tracing-subscriber` is only a dev-dependency
+  (the telemetry tests build their own registry).
+- CPU/RAM of the pod are not app metrics: they come from the cluster agent, not from this crate.
+- `tests/endpoints/telemetry.rs` asserts, against an in-memory exporter, the span of a real route
+  (status, route, continued trace id, SQL events, neither client address nor query string) and of a
+  `401` (Docker needed like the other integration tests); the redaction of logs and spans and
+  `init_telemetry` are tested in the lib.
+
+## CI
+
+`.github/workflows/cicd.yml` delegates to the reusable `mairie360/CICD` workflow (`APIs_cicd.yml`) on every
+push, with no input other than the package name and the CICD version. The `uses:` is pinned by release tag (the org
+Renovate preset sets `pinDigests: false`; no SHA pin, `tests/mair_685_auto_approve.rs` checks the tag), `cicd_version` carries the same tag, and Renovate bumps both in one `mairie360/CICD` group; only
+the two secrets the workflow declares are passed (no `secrets: inherit`). Both Dockerfiles build on the template's
+Rust toolchain pinned by digest, with `--locked` and a dependency-cache layer; the staging gates of `promote-staging.yml` run the three `*_test.sh` scripts with `IMAGE_REF` set to the `dev-<sha>` image published by `release-dev` (newman, no Postman account involved). `auto-approve.yml` calls the reusable auto-approval of mairie360/CICD (same tag on `uses:` and `cicd_version`), which approves a Renovate PR only while Renovate alone wrote and pushed it and takes the approval back after any other push; `pull-requests: write` only (`tests/mair_685_auto_approve.rs`).
 
 ## Pull request reviewers
 
 Every PR requests a review from the whole team, minus its author: `CarolinHugo`, `LAURETbenjamin`, `MathTek` and `Quentintnrl` (`gh pr create … --reviewer CarolinHugo,LAURETbenjamin,MathTek`). `.github/CODEOWNERS` makes GitHub request them automatically as well.
 
-## Postgres pool settings (MAIR-565)
+## Postgres pool settings
 
-`mairie360_api_lib`'s `Database` (since 3.4.0) reads three optional env vars through `DbPoolConfig::from_env`:
+Since `mairie360_api_lib` 3.4.0, `Database` reads three optional env vars through `DbPoolConfig::from_env`:
 `DB_POOL_MIN_CONNECTIONS` (default 1, sqlx's was 0: the API keeps one connection open, so the first request after a
 pause no longer reconnects), `DB_POOL_MAX_CONNECTIONS` (default 10) and `DB_POOL_IDLE_TIMEOUT_SECS` (default 600). An
 invalid value falls back to its default with a `warn!`. Per-instance values are set by the `Deploiment` chart
-(`APIs.dbPool`); the compose stacks set none and use the defaults. Nothing to wire in the template: the lib does it.
+(`APIs.dbPool`); the compose stacks set none and use the defaults.
+
+## Promotion to staging and prod
+
+A push to `main` only releases dev (`cicd.yml` stops at `release-dev`). Staging and prod are manual:
+`gh workflow run promote-staging.yml -R mairie360/Auth_API [-f sha=<sha>]`, then `promote-prod.yml`
+(environments `Staging` / `Prod`). Staging refuses a commit without `dev-<sha>` and a green main run, and runs
+the integration, ZAP and k6 stacks on that image; prod refuses one without `staging-<sha>` and tags the version semantic-release computes
+for that commit. `cicd.yml`, `promote-staging.yml` and `promote-prod.yml` pin the same mairie360/CICD release.
