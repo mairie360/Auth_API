@@ -21,7 +21,11 @@ impl ApiRequestDto for InsertUserView {
 }
 
 /// Creates a user whose last name and e-mail contain `marker`, and returns its id.
-pub async fn create_user(pool: &SmartDatabase, first_name: &str, marker: &str) -> i32 {
+///
+/// The insert runs as the superuser of the fixtures whatever `_pool` is: the role of this API
+/// cannot create an account.
+pub async fn create_user(_pool: &SmartDatabase, first_name: &str, marker: &str) -> i32 {
+    let pool = super::get_fixture_pool().await;
     let email = format!(
         "{}.{}.{}@example.com",
         first_name.to_lowercase(),
