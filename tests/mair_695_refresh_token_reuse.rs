@@ -124,8 +124,11 @@ async fn age_rotation(session_id: Uuid, seconds: i32) {
 }
 
 /// `(address, device)` of the `REFRESH_REUSE` lines of the session.
+///
+/// Read as the superuser: the role of this API writes the session log through the database
+/// functions and has no right to read it.
 async fn reuse_logs(session_id: Uuid) -> Vec<(Option<String>, Option<String>)> {
-    let raw = get_raw_pool(core_db_url().await).await;
+    let raw = get_raw_pool(own_db_url().await).await;
     sqlx::query_as(
         "SELECT host(ip_address), device_info FROM connection_logs \
          WHERE session_id = $1 AND action_type = 'REFRESH_REUSE' ORDER BY timestamp",
