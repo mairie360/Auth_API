@@ -136,13 +136,15 @@ fn mair_1238_only_the_screens_shown_after_sign_in_require_the_session() {
             }
         }
     }
+    // The order of the paths in the document is not part of the contract.
+    secured.sort();
     assert_eq!(
         secured,
         [
+            "get /api/v1/user/me/security-alert/",
             "patch /api/v1/user/me/passkeys/{id}/",
             "post /api/v1/user/me/passkeys/",
             "post /api/v1/user/me/passkeys/options/",
-            "get /api/v1/user/me/security-alert/",
             "post /api/v1/user/me/security-alert/{alertId}/acknowledge/",
         ]
     );
