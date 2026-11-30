@@ -13,7 +13,8 @@ async fn unset_first_connection_success() {
         "unset_first_connection_{}@example.com",
         uuid::Uuid::new_v4()
     );
-    let _: bool = pool
+    let _: bool = crate::common::get_fixture_pool()
+        .await
         .fetch_scalar(&RegisterUserQueryView::new(
             "Unset",
             "FirstConnection",

@@ -14,11 +14,11 @@ x-common-env: &common-env
   REDIS_URL: redis://redis:6379
   DB_TYPE: postgres
   DB_NAME: mairie_360_database
-  # The API connects with the `core_api` role for now (its own role comes later), like in staging/prod: a query its grants do not
+  # The API connects with its own role, `auth_api`, like in staging/prod: a query its grants do not
   # cover fails here. The superuser stays for postgres, liquibase and the seeder.
-  DB_USER: core_api
+  DB_USER: auth_api
   DB_HOST: postgres
-  DB_PASSWORD: core-api-password
+  DB_PASSWORD: auth-api-password
   DB_PORT: 5432
 
 services:
@@ -63,6 +63,7 @@ services:
       update
       -Dallow_template_admin=true
       -Dcore_api_password=core-api-password
+      -Dauth_api_password=auth-api-password
     networks:
       - backend
 
@@ -151,6 +152,9 @@ services:
       - backend
     environment:
       <<: *common-env
+      # The business API of the stack keeps its own role.
+      DB_USER: core_api
+      DB_PASSWORD: core-api-password
       PUBLIC_URL: http://auth.development.mairie360.fr
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?JWT_PRIVATE_KEY must be set, run the matching *_test.sh script}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set, run the matching *_test.sh script}

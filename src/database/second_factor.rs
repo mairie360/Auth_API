@@ -194,12 +194,6 @@ user_view!(
 );
 
 user_view!(
-    /// Removes the TOTP record (disable, or reset by an administrator).
-    DeleteTotpQueryView,
-    "DELETE FROM user_totp WHERE user_id = $1"
-);
-
-user_view!(
     /// Removes every backup code of the user.
     DeleteBackupCodesQueryView,
     "DELETE FROM user_backup_codes WHERE user_id = $1"

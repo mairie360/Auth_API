@@ -1,11 +1,10 @@
 use crate::client_ip::client_ip;
 use crate::database::users::get_user_by_id::{GetUserByIdQueryResultView, GetUserByIdQueryView};
-use crate::database::users::patch_user::PatchUserQueryView;
+use crate::database::users::set_email::SetEmailQueryView;
 use crate::email_change;
 use crate::emails::AccountEmails;
 use crate::endpoints::v1::auth::confirm_email::view::ConfirmEmailView;
 use crate::endpoints::validation::ValidatedJson;
-use crate::phone::PhoneChange;
 use crate::rate_limit::{ip_key, too_many_requests_response, RateLimits};
 use actix_web::http::StatusCode;
 use actix_web::{post, web, HttpRequest, HttpResponse, Responder, ResponseError};
@@ -83,14 +82,7 @@ async fn confirm_email_trigger(
     if current.is_archived() {
         return Err(ConfirmEmailError::UnknownToken);
     }
-    let write = PatchUserQueryView::new(
-        user_id,
-        None,
-        None,
-        Some(&new_email),
-        &PhoneChange::Keep,
-        None,
-    );
+    let write = SetEmailQueryView::new(user_id, &new_email);
     smart_db.execute(write).await.map_err(|e| match e {
         // Taken by another account since the link was sent.
         ApiLibError::Database(DbError::UniqueViolation(_)) => ConfirmEmailError::EmailAlreadyUsed,

@@ -89,7 +89,7 @@ async fn state() -> (impl Drop, web::Data<AppState>) {
     std::sync::LazyLock::force(&INIT);
     let (redis_container, redis) = start_redis_container().await;
     let state = web::Data::new(
-        AppState::new(redis.url.clone(), common::own_db().await.url_as("core_api")).await,
+        AppState::new(redis.url.clone(), common::own_db().await.url_as("auth_api")).await,
     );
     (redis_container, state)
 }
@@ -189,7 +189,7 @@ async fn mair_680_forged_admin_tokens_are_refused() {
     let legacy = encode(
         &Header::new(Algorithm::HS256),
         &Claims::new("1", "Admin", in_one_hour()),
-        &EncodingKey::from_secret(b"0123456789abcdef0123456789abcdef"),
+        &EncodingKey::from_secret(b"0123456789abcdef0123456789abcdef").unwrap(),
     )
     .unwrap();
 

@@ -38,9 +38,13 @@ generated clients are built on it.
 
 Both services work on the same Postgres database and the same Redis:
 
-- **Postgres role**: this API connects as `core_api` for now (`DB_USER`), like Core. Its own role
-  with minimal grants is a separate piece of work; until then a query needs a grant of `core_api` in
-  Database's `api_grants.sql`.
+- **Postgres role**: this API connects as `auth_api` (`DB_USER`), its own role in Database's
+  `api_roles.sql`. It only reaches accounts, sessions and second factors, column by column
+  (`users`: reads the credentials and state of a sign-in, updates `password`, `first_connect` and
+  `email` only), and no business table, no account management, no `check_access()`. A new query
+  needs its grant in the `auth_api` section of Database's `api_grants.sql` first; a `SET` must name
+  only the columns it changes (`set_email`). `tests/queries/db_role.rs` pins the perimeter. The
+  business API of the test stacks (`core`) keeps its own role.
 - **Redis keys**: the lib prefixes them with the role (`REDIS_KEY_PREFIX` or the username of
   `REDIS_URL`). This API must use the same prefix as the business API, because they hand tokens to
   each other: the e-mail change request (`src/email_change.rs`: the business API records it with

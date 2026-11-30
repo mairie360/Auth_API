@@ -167,7 +167,8 @@ async fn mair_757_the_identity_check_locks_the_account_until_the_password_is_wri
     .await
     .unwrap();
 
-    let other = sqlx::postgres::PgPool::connect(&core_db_url().await)
+    // The rename is the business API's: the superuser of the fixtures stands for it.
+    let other = sqlx::postgres::PgPool::connect(&crate::common::own_db_url().await)
         .await
         .unwrap();
     let mut rename = other.begin().await.unwrap();

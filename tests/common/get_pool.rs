@@ -36,7 +36,7 @@ pub async fn own_db_url() -> String {
 const TEST_REDIS_URL: &str = "redis://127.0.0.1:6379";
 
 /// Postgres role this API connects with in every deployment (Database `api_roles.sql`, MAIR-114).
-const CORE_DB_ROLE: &str = "core_api";
+const CORE_DB_ROLE: &str = "auth_api";
 
 /// URL of the database of the calling test as [`CORE_DB_ROLE`] (MAIR-556): the application code
 /// under test (`AppState`, query views) goes through it, so a query the role is not granted fails
@@ -54,10 +54,28 @@ pub async fn get_pool() -> SmartDatabase {
     SmartDatabase::new(db, redis)
 }
 
+/// `SmartDatabase` on the database of the calling test, connected as the superuser: for the
+/// fixtures that stand for the business API (it creates the accounts, this API's role cannot).
+pub async fn get_fixture_pool() -> SmartDatabase {
+    let db = Database::new(&own_db_url().await).await;
+    let redis = Redis::new(TEST_REDIS_URL);
+
+    SmartDatabase::new(db, redis)
+}
+
 /// URL of the database of one test (`isolated_db()`, MAIR-1002) as [`CORE_DB_ROLE`], like
 /// [`core_db_url`] for the shared one.
 pub fn core_db_url_for(db: &IsolatedDb) -> String {
     db.url_as(CORE_DB_ROLE)
+}
+
+/// `SmartDatabase` on the database of one test, connected as the superuser: [`get_fixture_pool`]
+/// for a test that has its own `isolated_db()`, so the fixture lands in the database it reads.
+pub async fn get_fixture_pool_for(db: &IsolatedDb) -> SmartDatabase {
+    let database = Database::new(&db.url()).await;
+    let redis = Redis::new(TEST_REDIS_URL);
+
+    SmartDatabase::new(database, redis)
 }
 
 /// `SmartDatabase` on the database of one test, connected as [`CORE_DB_ROLE`].

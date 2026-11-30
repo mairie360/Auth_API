@@ -10,7 +10,8 @@ async fn change_password_success() {
     let pool = get_pool().await;
 
     let email = format!("change_password_{}@example.com", uuid::Uuid::new_v4());
-    let _: bool = pool
+    let _: bool = crate::common::get_fixture_pool()
+        .await
         .fetch_scalar(&RegisterUserQueryView::new(
             "Change",
             "Password",
