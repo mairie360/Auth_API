@@ -1,25 +1,90 @@
 # GDPR log marker journey (MAIR-290), played by mairie360/CICD tests/gdpr/marker.
 #
-# A marker user with unique values goes through the flows of the API that handle personal data:
-# free text the agents write (titles, descriptions, comments), search query strings, and
-# deliberate errors (refused values, bodies of the wrong type, unknown rows). The logs of every
-# container of docker-compose-gdpr-marker.yml are then searched for its values
-# (gdpr_marker_test.sh). A log describes an error by its type and context, never by the value it
-# received. The template ships no business endpoint: a new API replaces these steps with its own
-# (see Project_API or Message_API), deliberate errors included.
+# A marker user with unique values goes through the sign-in flows, deliberate errors included (the
+# account itself is created and archived through the business API of the stack, `core`); the logs of every container of docker-compose-gdpr-marker.yml are then
+# searched for those values (see gdpr_marker_test.sh). A log describes an error by its type and
+# context, never by the value it received.
 version: 1
-target: http://template:3000 # change api name # change port
+target: http://auth:3000
+targets:
+  core: http://core:3000
 wait: /ready
-# The admin JWT of this run (sub=1, the Admin seeded by liquibase), signed by gdpr_marker_test.sh.
-env: [ADMIN_JWT]
+env: [ADMIN_JWT, INTERNAL_API_TOKEN]
+ignore:
+  - service: mailpit
+    reason: SMTP sink of the stack, it receives the marker's e-mails (forgot password) by design
 steps:
-  - name: call an unknown route with the marker in the query string (deliberate error)
-    request: {method: GET, path: "/api/v1/unknown?search={{marker.email}}&name={{marker.last_name}}", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
-    expect: [404]
-  - name: send the marker to an unknown route (deliberate error)
+  # There is no public sign-up: an administrator creates the account, in the business API.
+  - name: create the marker account (admin, business API)
+    target: core
     request:
       method: POST
-      path: /api/v1/unknown
+      path: /api/v1/admin/users/
       headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
-      json: {first_name: "{{marker.first_name}}", phone: "{{marker.phone}}"}
-    expect: [404]
+      json: {first_name: "{{marker.first_name}}", last_name: "{{marker.last_name}}", email: "{{marker.email}}", password: "{{marker.password}}", phone_number: "{{marker.phone}}", phone_country: FR}
+    expect: [201]
+    capture:
+      user_id: body.id
+  - name: hash a password containing the last name (internal route, deliberate error)
+    request:
+      method: POST
+      path: /internal/v1/passwords/hash
+      headers: {X-Internal-Token: "{{env.INTERNAL_API_TOKEN}}"}
+      json: {password: "{{marker.last_name}}-{{marker.password}}", first_name: "{{marker.first_name}}", last_name: "{{marker.last_name}}"}
+    expect: [400]
+  - name: hash the password of the marker (internal route)
+    request:
+      method: POST
+      path: /internal/v1/passwords/hash
+      headers: {X-Internal-Token: "{{env.INTERNAL_API_TOKEN}}"}
+      json: {password: "{{marker.password}}-Jardin-2026"}
+  - name: log in with a wrong password (deliberate error)
+    request: {method: POST, path: /api/v1/auth/login, json: {email: "{{marker.email}}", password: "x{{marker.password}}", device_info: "gdpr marker"}}
+    expect: [401]
+  - name: log in with an unknown e-mail (deliberate error)
+    request: {method: POST, path: /api/v1/auth/login, json: {email: "x{{marker.email}}", password: "{{marker.password}}", device_info: "gdpr marker"}}
+    expect: [401]
+  - name: first login, password change required
+    request: {method: POST, path: /api/v1/auth/login, json: {email: "{{marker.email}}", password: "{{marker.password}}", device_info: "gdpr marker"}}
+    expect: [412]
+    capture:
+      first_connection_token: {from: body.token, sensitive: true}
+  - name: change the password with a too short one (deliberate error)
+    request: {method: POST, path: /api/v1/auth/force_change_password, json: {token: "{{first_connection_token}}", new_password: "Mk1!"}}
+    expect: [400]
+  - name: change the password at first connection
+    request: {method: POST, path: /api/v1/auth/force_change_password, json: {token: "{{first_connection_token}}", new_password: "{{marker.password}}2"}}
+  - name: log in
+    request: {method: POST, path: /api/v1/auth/login, json: {email: "{{marker.email}}", password: "{{marker.password}}2", device_info: "gdpr marker"}}
+    capture:
+      authorization: {from: header.authorization, sensitive: true}
+      refresh_token: {from: body.refresh_token, sensitive: true}
+  - name: renew the session
+    request: {method: POST, path: /api/v1/sessions/refresh, json: {refresh_token: "{{refresh_token}}", device_info: "gdpr marker"}}
+    capture:
+      refresh_token: {from: body.refresh_token, sensitive: true}
+  - name: renew the session with an unknown token (deliberate error)
+    request: {method: POST, path: /api/v1/sessions/refresh, json: {refresh_token: "x{{marker.email}}", device_info: "gdpr marker"}}
+    expect: [401]
+  - name: ask for a password reset e-mail
+    request: {method: POST, path: /api/v1/auth/forgot_password, json: {email: "{{marker.email}}"}}
+  - name: ask for a password reset for an unknown e-mail
+    request: {method: POST, path: /api/v1/auth/forgot_password, json: {email: "y{{marker.email}}"}}
+  - name: reset the password with a wrong token (deliberate error)
+    request: {method: POST, path: /api/v1/auth/reset_password, json: {token: "00000000-0000-4000-8000-000000000000", new_password: "{{marker.password}}3", device_info: "gdpr marker"}}
+    expect: [401]
+  - name: confirm an e-mail change with a wrong token (deliberate error)
+    request: {method: POST, path: /api/v1/auth/confirm_email, json: {token: "00000000-0000-4000-8000-000000000000"}}
+    expect: [401]
+  - name: log out
+    request: {method: POST, path: /api/v1/auth/logout, json: {refresh_token: "{{refresh_token}}"}}
+    expect: [204]
+  - name: archive the marker account (admin, business API)
+    target: core
+    request:
+      method: DELETE
+      path: "/api/v1/admin/users/{{user_id}}/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+  - name: log in to the archived account (deliberate error)
+    request: {method: POST, path: /api/v1/auth/login, json: {email: "{{marker.email}}", password: "{{marker.password}}2", device_info: "gdpr marker"}}
+    expect: [401]

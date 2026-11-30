@@ -1,7 +1,8 @@
 #!/bin/bash
 set -e
 
-# Même dossier que le WORKDIR de development.Dockerfile
-cd /usr/src/template # change api name
+# Same folder as the WORKDIR of development.Dockerfile
+cd /usr/src/auth
 
-exec cargo watch --poll -w src -i target -x run
+# Hot reload of the API
+exec cargo watch --poll -w src -i target -x "run --bin auth_api"

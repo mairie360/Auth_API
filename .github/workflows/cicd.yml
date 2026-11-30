@@ -1,4 +1,4 @@
-name: API CI/CD
+name: AuthAPI CI/CD
 
 # Pull requests run lint, build and tests; a push to `main` also runs the releases and the
 # integration, ZAP and k6 stacks (the reusable workflow gates them on `refs/heads/main`).
@@ -20,7 +20,7 @@ jobs:
       packages: write
       id-token: write
     with:
-      package_name: template-api # change api name
+      package_name: auth-api
       cicd_version: v5.16.1
     # Only the secrets the reusable workflow declares, never every secret of the caller.
     secrets:

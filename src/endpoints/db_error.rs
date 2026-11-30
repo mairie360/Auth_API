@@ -1,87 +1,127 @@
-//! One way to turn a database error into an HTTP answer (MAIR-421).
+//! Database failures seen by the handlers (MAIR-421).
 //!
-//! Handlers never write `.map_err(|_| MyError::DatabaseError)`: that drops the cause and turns a
-//! constraint violation or a missing row into a `500` (or a `500` into a `400`). They call
-//! [`classify_db_error`] instead, which logs the error with the operation it happened in and says
-//! what kind of failure it is; the handler's error enum maps each [`DbFailure`] to its own variant
-//! (and documents the matching status in its `#[utoipa::path]`).
-
-use std::fmt::Display;
+//! A handler used to turn every database error into one status chosen by its author
+//! (`map_err(|_| …)`): a constraint violation, an unreachable server and a bug all became the same
+//! `404` or `400`, and nothing reached the logs. [`classify`] sorts an [`ApiLibError`] by what the
+//! client can do about it, and [`log`] also writes the cause through `tracing` (into the request
+//! span when the telemetry is on), so a `500` always has an exploitable cause in the logs.
 
 use mairie360_api_lib::database::error::DbError;
 use mairie360_api_lib::error::ApiLibError;
 
-/// What a failed query means for the client.
+/// SQLSTATE classes answered as a client error: invalid input value (`22xxx`, e.g. a value too
+/// long for its column) and integrity constraint (`23xxx`, e.g. a `CHECK`).
+const CLIENT_SQLSTATE_CLASSES: [&str; 2] = ["22", "23"];
+
+/// What a database failure means for the client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DbFailure {
-    /// No row matched: usually `404`.
-    NotFound,
-    /// A unique constraint refused the write: usually `409`.
+    /// A unique constraint refused the write: `409`.
     Conflict,
-    /// A foreign key points to a row that does not exist: usually `400` (or `404` when the
-    /// reference comes from the URL).
-    InvalidReference,
-    /// Anything else (connection lost, SQL error, mapping error): `500`, logged at `error`.
+    /// No row matched, or a foreign key points to a row that does not exist: `404`.
+    NotFound,
+    /// Postgres refused a value of the request (data exception, check constraint): `400`.
+    Invalid,
+    /// Postgres cannot be reached right now: `503`.
+    Unavailable,
+    /// Anything else (mapping bug, Redis, unexpected SQL error): `500`.
     Internal,
 }
 
-/// Logs `error` with the `operation` it happened in (e.g. `"projects/post"`) and classifies it.
-///
-/// Client-side failures are logged at `info`, everything else at `error` with its full cause, so a
-/// `500` in production always has a log line saying why.
-pub fn classify_db_error(operation: &str, error: &ApiLibError) -> DbFailure {
-    let failure = match error {
-        ApiLibError::Database(DbError::NotFound) => DbFailure::NotFound,
-        ApiLibError::Database(DbError::UniqueViolation(_)) => DbFailure::Conflict,
-        ApiLibError::Database(DbError::ForeignKeyViolation(_)) => DbFailure::InvalidReference,
-        _ => DbFailure::Internal,
+/// Sorts `error` into a [`DbFailure`].
+#[must_use]
+pub fn classify(error: &ApiLibError) -> DbFailure {
+    let ApiLibError::Database(error) = error else {
+        return DbFailure::Internal;
     };
-    if failure == DbFailure::Internal {
-        log_db_error(operation, error);
-    } else {
-        tracing::info!(operation, ?failure, %error, "database refused the request");
+    match error {
+        DbError::UniqueViolation(_) => DbFailure::Conflict,
+        DbError::NotFound
+        | DbError::ForeignKeyViolation(_)
+        | DbError::Sqlx(sqlx::Error::RowNotFound) => DbFailure::NotFound,
+        DbError::Sqlx(sqlx::Error::PoolClosed | sqlx::Error::PoolTimedOut | sqlx::Error::Io(_)) => {
+            DbFailure::Unavailable
+        }
+        DbError::Sqlx(sqlx::Error::Database(db_error)) => match db_error.code() {
+            Some(code) if CLIENT_SQLSTATE_CLASSES.iter().any(|c| code.starts_with(c)) => {
+                DbFailure::Invalid
+            }
+            _ => DbFailure::Internal,
+        },
+        DbError::Internal(_) | DbError::MappingError(_) | DbError::Sqlx(_) => DbFailure::Internal,
+    }
+}
+
+/// Logs `error` with `context` (what the handler was doing) and returns its [`DbFailure`].
+///
+/// Server-side failures are logged at `ERROR`, the ones caused by the request at `WARN`. The
+/// message stays in the logs: callers answer with their own generic body, never with the
+/// Postgres message (it names tables, columns and constraints).
+pub fn log(context: &str, error: &ApiLibError) -> DbFailure {
+    let failure = classify(error);
+    match failure {
+        DbFailure::Internal | DbFailure::Unavailable => {
+            tracing::error!(context, ?failure, error = %error, "database error");
+        }
+        DbFailure::Conflict | DbFailure::NotFound | DbFailure::Invalid => {
+            tracing::warn!(context, ?failure, error = %error, "database error");
+        }
     }
     failure
 }
 
-/// Logs a database error at `error` before the handler turns it into an opaque `500`.
-pub fn log_db_error(operation: &str, error: &impl Display) {
-    tracing::error!(operation, %error, "database error");
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{classify, DbFailure};
+    use mairie360_api_lib::database::error::DbError;
+    use mairie360_api_lib::error::ApiLibError;
 
-    fn classify(error: DbError) -> DbFailure {
-        classify_db_error("test", &ApiLibError::Database(error))
+    fn db(error: DbError) -> ApiLibError {
+        ApiLibError::Database(error)
     }
 
     #[test]
-    fn maps_each_database_error_to_its_failure() {
-        assert_eq!(classify(DbError::NotFound), DbFailure::NotFound);
+    fn constraint_violations_are_client_errors() {
         assert_eq!(
-            classify(DbError::UniqueViolation("users_email_key".into())),
+            classify(&db(DbError::UniqueViolation("users_email_key".into()))),
             DbFailure::Conflict
         );
         assert_eq!(
-            classify(DbError::ForeignKeyViolation("fk_owner".into())),
-            DbFailure::InvalidReference
+            classify(&db(DbError::ForeignKeyViolation("fk".into()))),
+            DbFailure::NotFound
         );
+        assert_eq!(classify(&db(DbError::NotFound)), DbFailure::NotFound);
         assert_eq!(
-            classify(DbError::Internal("pool closed".into())),
-            DbFailure::Internal
-        );
-        assert_eq!(
-            classify(DbError::MappingError("missing field".into())),
-            DbFailure::Internal
+            classify(&db(DbError::Sqlx(sqlx::Error::RowNotFound))),
+            DbFailure::NotFound
         );
     }
 
     #[test]
-    fn non_database_errors_are_internal() {
-        let error =
-            ApiLibError::Serialization(serde_json::from_str::<u8>("x").expect_err("invalid JSON"));
-        assert_eq!(classify_db_error("test", &error), DbFailure::Internal);
+    fn unreachable_database_is_unavailable() {
+        assert_eq!(
+            classify(&db(DbError::Sqlx(sqlx::Error::PoolTimedOut))),
+            DbFailure::Unavailable
+        );
+        assert_eq!(
+            classify(&db(DbError::Sqlx(sqlx::Error::PoolClosed))),
+            DbFailure::Unavailable
+        );
+    }
+
+    #[test]
+    fn everything_else_is_internal() {
+        assert_eq!(
+            classify(&db(DbError::MappingError("bad json".into()))),
+            DbFailure::Internal
+        );
+        assert_eq!(
+            classify(&db(DbError::Internal("bind".into()))),
+            DbFailure::Internal
+        );
+        assert_eq!(
+            classify(&db(DbError::Sqlx(sqlx::Error::Protocol("x".into())))),
+            DbFailure::Internal
+        );
     }
 }

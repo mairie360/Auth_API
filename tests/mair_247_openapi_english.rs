@@ -2,7 +2,7 @@
 //! written in English. Fails on any French text that comes back into a description, a summary
 //! or an example.
 
-use api_template::endpoints::swagger::ApiDoc;
+use auth_api::endpoints::swagger::ApiDoc;
 use utoipa::OpenApi;
 
 /// French texts kept on purpose, removed before the check.
@@ -10,6 +10,8 @@ const ALLOWED: &[&str] = &[
     // Texts mairie360_api_lib returns today (401 / 404 examples).
     "Jeton expiré",
     "Utilisateur inconnu",
+    // Person name of an example.
+    "Bensaïd",
 ];
 
 const FRENCH_WORDS: &[&str] = &[

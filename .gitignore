@@ -26,12 +26,11 @@ target/
 
 #Env file
 .env
-openapi.yaml
-package.json
-package-lock.json
-generated
+openapi.*
 node_modules
-openapi.json
+package*.json
+generated
+codecov.json
 
 # mairie360/CICD checkout (shared ZAP / k6 test files), cloned by security_test.sh and
 # performance_test.sh, and by the CI jobs.
@@ -39,5 +38,6 @@ cicd-repo/
 
 # GDPR log marker report (gdpr_marker_test.sh, MAIR-290): raw container logs, never committed.
 /gdpr-report/
-# GDPR usage simulation run (gdpr_simulation_test.sh, MAIR-497): raw logs, never committed.
+
+# GDPR usage simulation run (gdpr_simulation_test.sh, MAIR-497): personas, raw logs, never committed.
 /gdpr-simulation/

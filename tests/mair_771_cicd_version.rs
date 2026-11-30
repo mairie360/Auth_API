@@ -1,31 +1,25 @@
-//! MAIR-771: every workflow of this repo calls the same mairie360/CICD release, v4.12.0 or later
-//! (the first one with the GDPR controls). This guard fails when a workflow falls behind that
-//! release, or when the workflows disagree on the version they call (the `uses:` ref and
-//! `cicd_version` must stay equal, since the actions are checked out at `cicd_version`).
+//! MAIR-771: the GDPR controls of mairie360/CICD (`gdpr_contract` on CI, `gdpr_marker` and
+//! `gdpr_simulation` on promote-prod) only exist from CICD v4.12.0. This guard fails when a
+//! workflow of this repo falls behind that release, or when the workflows disagree on the
+//! version they call (the `uses:` ref and `cicd_version` must stay equal, since the actions are
+//! checked out at `cicd_version`).
 
 use std::fs;
 use std::path::Path;
 
 const MIN_CICD: (u64, u64, u64) = (4, 12, 0);
-fn workflows() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
-    let mut found: Vec<(String, String)> = fs::read_dir(&dir)
-        .unwrap_or_else(|err| panic!("{}: {err}", dir.display()))
-        .map(|entry| entry.expect("workflow entry").path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext == "yml" || ext == "yaml")
-        })
-        .map(|path| {
-            let name = path
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("{name}: {err}"));
-            (name, text)
-        })
-        .collect();
-    found.sort();
-    found
+const WORKFLOWS: [&str; 4] = [
+    "cicd.yml",
+    "gdpr-pr.yml",
+    "promote-staging.yml",
+    "promote-prod.yml",
+];
+
+fn read_workflow(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".github/workflows")
+        .join(name);
+    fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
 fn parse_version(raw: &str) -> Option<(u64, u64, u64)> {
@@ -63,12 +57,13 @@ fn cicd_versions(workflow: &str) -> Vec<String> {
 }
 
 #[test]
-fn mair_771_every_workflow_calls_the_same_cicd_release() {
+fn mair_771_every_workflow_calls_the_same_cicd_release_with_the_gdpr_controls() {
     let mut seen: Vec<(String, String)> = Vec::new();
-    for (name, text) in workflows() {
-        seen.extend(cicd_versions(&text).into_iter().map(|v| (name.clone(), v)));
+    for name in WORKFLOWS {
+        let versions = cicd_versions(&read_workflow(name));
+        assert!(!versions.is_empty(), "{name} does not call mairie360/CICD");
+        seen.extend(versions.into_iter().map(|v| (name.to_owned(), v)));
     }
-    assert!(!seen.is_empty(), "no workflow calls mairie360/CICD");
     let first = seen[0].1.clone();
     for (name, version) in &seen {
         assert_eq!(
@@ -81,6 +76,17 @@ fn mair_771_every_workflow_calls_the_same_cicd_release() {
         parsed >= MIN_CICD,
         "CICD {first} predates v4.12.0: no gdpr_contract, gdpr_marker nor gdpr_simulation"
     );
+}
+
+#[test]
+fn mair_771_ci_and_prod_promotion_hand_the_ai_review_its_key() {
+    for name in ["cicd.yml", "promote-prod.yml"] {
+        let workflow = read_workflow(name);
+        assert!(
+            workflow.contains("ANTHROPIC_REVIEW_API_KEY:"),
+            "{name} does not pass ANTHROPIC_REVIEW_API_KEY: the AI part of the GDPR controls is skipped"
+        );
+    }
 }
 
 #[test]

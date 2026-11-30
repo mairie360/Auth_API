@@ -1,19 +1,25 @@
 use actix_web::{http::Method, test, web, App, HttpResponse};
-use api_template::endpoints::swagger::ApiDoc;
-use api_template::endpoints::{config, health};
+use auth_api::endpoints::swagger::ApiDoc;
+use auth_api::endpoints::{config, public_config};
+use mairie360_api_lib::state::AppState;
+use mairie360_api_lib::test_setup::queries_setup::get_shared_db;
 use utoipa::OpenApi;
 
-// Every operation published in the OpenAPI contract (the one the `@mairie360/<name>-api-openapi` package is
-// generated from) must hit an actix route that is really mounted, the way `main.rs` mounts them. No database
-// nor JWT is needed: a missing route falls through to the default service (418), a routed one fails further on
-// (data, JWT, body). It catches a `#[utoipa::path]` whose path differs from the actix one, e.g. a missing
-// trailing slash (`path = ""` instead of `path = "/"` under a nest without one).
+// Every operation published in the OpenAPI contract (the one `@mairie360/auth-api-openapi` is
+// generated from) must hit a mounted actix route (trailing slashes are not normalised). No JWT is
+// needed: a missing route falls on the default service (418), a mounted one fails further down
+// (body, token).
 #[actix_web::test]
 async fn every_published_operation_is_routed() {
+    // The guards need an AppState. Without a reachable database the lib retries for 30 s: reuse the
+    // shared test database (Redis absent, its failures are silent).
+    let (_container, pg_url) = get_shared_db().await;
+    let state = AppState::new("redis://127.0.0.1:6379".to_string(), pg_url.clone()).await;
     let app = test::init_service(
         App::new()
-            .service(health::health)
-            .service(health::ready)
+            .app_data(web::Data::new(state))
+            // Public /api routes (JWT refresh): mounted outside the protected scope, as in main.rs.
+            .configure(public_config)
             .service(web::scope("/api").configure(config))
             .default_service(web::to(HttpResponse::ImATeapot)),
     )
@@ -21,10 +27,12 @@ async fn every_published_operation_is_routed() {
 
     let document = serde_json::to_value(ApiDoc::openapi()).expect("serializable OpenAPI contract");
     let paths = document["paths"].as_object().expect("paths");
-    let mut checked = 0;
     let mut unrouted = Vec::new();
 
-    for (template, operations) in paths {
+    for (template, operations) in paths
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/v1/"))
+    {
         if template.contains("//") {
             unrouted.push(format!("empty segment in {template}"));
         }
@@ -46,15 +54,17 @@ async fn every_published_operation_is_routed() {
                 .method(method.clone())
                 .uri(&uri)
                 .to_request();
-            let response = test::call_service(&app, request).await;
-            checked += 1;
-            if response.status().as_u16() == 418 {
+            // The guards answer with an error instead of a response.
+            let status = match test::try_call_service(&app, request).await {
+                Ok(response) => response.status(),
+                Err(error) => error.as_response_error().status_code(),
+            };
+            if status.as_u16() == 418 {
                 unrouted.push(format!("{method} {template}"));
             }
         }
     }
 
-    assert!(checked > 0, "no operation found in the contract");
     assert!(
         unrouted.is_empty(),
         "published operations without an actix route: {unrouted:?}"

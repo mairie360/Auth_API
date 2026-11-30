@@ -32,13 +32,17 @@ target
 .dockerignore
 Dockerfile
 development.Dockerfile
+openapi.yaml
 
 # GDPR log marker test (MAIR-290)
 gdpr-report
-gdpr-simulation
 gdpr-marker.yaml
 gdpr_marker_test.sh
 docker-compose-gdpr-marker.yml
+
+# GDPR usage simulation (MAIR-497)
+gdpr-simulation
 gdpr-simulation.yaml
 gdpr_simulation_test.sh
 docker-compose-gdpr-simulation.yml
+gdpr-accepted-risks.yaml
