@@ -1,14 +1,114 @@
 {
-  "name": "Template API integration",
+  "name": "Auth API integration",
   "_postman_variable_scope": "environment",
   "values": [
-    { "key": "baseUrl", "value": "http://localhost:3000", "type": "default", "enabled": true },
-    { "key": "admin_user_id", "value": "1", "type": "default", "enabled": true },
-    { "key": "agent_user_id", "value": "2", "type": "default", "enabled": true },
-    { "key": "jwt_admin", "value": "", "type": "default", "enabled": true },
-    { "key": "jwt_agent", "value": "", "type": "default", "enabled": true },
-    { "key": "jwt_forged", "value": "", "type": "default", "enabled": true },
-    { "key": "jwt_expired", "value": "", "type": "default", "enabled": true },
-    { "key": "jwt_hs256", "value": "", "type": "default", "enabled": true }
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3007",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "coreUrl",
+      "value": "http://localhost:3000",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "internalToken",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "fakeResendUrl",
+      "value": "http://localhost:8025",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "test_user_password",
+      "value": "Newman!Password123",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "test_user_new_password",
+      "value": "Newman!Password456",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "test_user_email",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "first_connection_token",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "jwt",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "refresh_token",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "jwtSignerUrl",
+      "value": "http://localhost:8080",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "admin_user_id",
+      "value": "1",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "jwt_admin",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "test_user_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "admin_role_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "user_role_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "second_admin_email",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "second_admin_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    }
   ]
 }
