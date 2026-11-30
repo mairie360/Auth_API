@@ -5723,9 +5723,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/options/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/options/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -5880,9 +5880,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/options/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/options/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -5943,9 +5943,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -5998,9 +5998,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -6053,9 +6053,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -6108,9 +6108,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -6304,9 +6304,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/999999999/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/999999999/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -6363,9 +6363,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/999999999/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/999999999/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -6422,9 +6422,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/passkeys/abc/",
+              "raw": "{{baseUrl}}/api/v1/user/me/passkeys/abc/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -10152,9 +10152,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/security-alert/",
+              "raw": "{{baseUrl}}/api/v1/user/me/security-alert/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -10495,9 +10495,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/security-alert/",
+              "raw": "{{baseUrl}}/api/v1/user/me/security-alert/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -10556,6 +10556,88 @@
           "response": []
         },
         {
+          "name": "MAIR-1238 Acknowledging an alert id that is not an integer answers 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mair_776_jwt2}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/user/me/security-alert/abc/acknowledge/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "user",
+                "me",
+                "security-alert",
+                "abc",
+                "acknowledge",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "MAIR-1238 Acknowledging an unknown alert answers 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mair_776_jwt2}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/user/me/security-alert/999999999/acknowledge/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "user",
+                "me",
+                "security-alert",
+                "999999999",
+                "acknowledge",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
           "name": "MAIR-776 Acknowledge the alert",
           "event": [
             {
@@ -10578,9 +10660,9 @@
               }
             ],
             "url": {
-              "raw": "{{coreUrl}}/api/v1/user/me/security-alert/{{mair_776_alert_id}}/acknowledge/",
+              "raw": "{{baseUrl}}/api/v1/user/me/security-alert/{{mair_776_alert_id}}/acknowledge/",
               "host": [
-                "{{coreUrl}}"
+                "{{baseUrl}}"
               ],
               "path": [
                 "api",
@@ -10594,6 +10676,45 @@
               ]
             }
           },
+          "response": []
+        },
+        {
+          "name": "MAIR-1238 The acknowledged alert is no longer pending",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mair_776_jwt2}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/user/me/security-alert/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "user",
+                "me",
+                "security-alert",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
           "response": []
         }
       ]
@@ -12423,7 +12544,7 @@
     },
     {
       "key": "openapi_coverage_exceptions",
-      "value": "{\"POST /api/v1/auth/2fa/setup 409\": \"Needs an enrolment token of an account that got a factor meanwhile: tests/endpoints/second_factor.rs (mair_808_setup_refused_when_the_factor_got_active)\", \"POST /api/v1/auth/passkey 2xx\": \"Needs a signature of a real authenticator, the Postman sandbox cannot produce one: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\", \"POST /api/v1/auth/passkey 403\": \"Checked after the passkey is identified, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_810_sign_in_is_refused_once_the_policy_stops_allowing_passkeys)\", \"POST /api/v1/auth/passkey/setup 2xx\": \"Needs a registration answer of a real authenticator: tests/endpoints/passkeys.rs (mair_810_the_enrolment_token_registers_a_passkey_and_opens_the_session)\", \"POST /api/v1/auth/passkey/setup/options 409\": \"Needs the enrolment token of an account that got a factor meanwhile: tests/endpoints/passkeys.rs (mair_810_a_token_of_an_archived_or_already_protected_account_enrols_nothing)\", \"POST /api/v1/auth/passkey/setup 409\": \"Same check as the challenge's (ensure_can_enrol), or the same credential registered twice, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_810_a_token_of_an_archived_or_already_protected_account_enrols_nothing)\"}",
+      "value": "{\"POST /api/v1/auth/2fa/setup 409\": \"Needs an enrolment token of an account that got a factor meanwhile: tests/endpoints/second_factor.rs (mair_808_setup_refused_when_the_factor_got_active)\", \"POST /api/v1/auth/passkey 2xx\": \"Needs a signature of a real authenticator, the Postman sandbox cannot produce one: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\", \"POST /api/v1/auth/passkey 403\": \"Checked after the passkey is identified, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_810_sign_in_is_refused_once_the_policy_stops_allowing_passkeys)\", \"POST /api/v1/auth/passkey/setup 2xx\": \"Needs a registration answer of a real authenticator: tests/endpoints/passkeys.rs (mair_810_the_enrolment_token_registers_a_passkey_and_opens_the_session)\", \"POST /api/v1/auth/passkey/setup/options 409\": \"Needs the enrolment token of an account that got a factor meanwhile: tests/endpoints/passkeys.rs (mair_810_a_token_of_an_archived_or_already_protected_account_enrols_nothing)\", \"POST /api/v1/auth/passkey/setup 409\": \"Same check as the challenge's (ensure_can_enrol), or the same credential registered twice, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_810_a_token_of_an_archived_or_already_protected_account_enrols_nothing)\", \"POST /api/v1/user/me/passkeys/ 2xx\": \"Needs a registration answer of a real authenticator: tests/endpoints/mair_1238_login_screens.rs (mair_1238_a_signed_in_agent_registers_renames_and_signs_in_with_a_passkey)\", \"POST /api/v1/user/me/passkeys/ 403\": \"Same refusal as the challenge's, reached before the answer is read: tests/endpoints/mair_1238_login_screens.rs (mair_1238_the_registration_follows_the_policy_and_the_configuration)\", \"POST /api/v1/user/me/passkeys/ 409\": \"Needs the same credential registered twice, which the authenticator refuses through excludeCredentials: Database tests (user_passkeys unique credential_id)\", \"PATCH /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey, which needs a real authenticator: tests/endpoints/mair_1238_login_screens.rs (mair_1238_a_signed_in_agent_registers_renames_and_signs_in_with_a_passkey)\"}",
       "type": "string"
     }
   ]

@@ -20,12 +20,16 @@ sibling repo `../API_lib`. When a type/function isn't defined in this repo, look
 | --- | --- |
 | every `/api/v1/auth/*` route: `login`, `login/2fa`, `passkey`, `passkey/options`, `passkey/setup`, `passkey/setup/options`, `2fa/setup`, `2fa/confirm`, `forgot_password`, `reset_password`, `force_change_password`, `logout`, `confirm_email`, `jwks` | accounts, directory, roles, groups, resource access, search |
 | `POST /api/v1/sessions/refresh` (it signs a new JWT) | the other `/sessions/*` routes (list, history, logout by JWT, revoke, report) |
-| the internal routes `/internal/v1/*` | the account security routes (`/user/me/2fa`, `/user/me/passkeys`, `/user/me/password`, `/user/me/security-alert`) and the administration security routes (policy, alerts, sessions and second factor of an agent) |
+| the two screens the Login front shows right after a sign-in, behind the session JWT: the passkey proposal (`POST /api/v1/user/me/passkeys/options/`, `POST /api/v1/user/me/passkeys/`, `PATCH /api/v1/user/me/passkeys/{id}/`) and the unusual-activity alert (`GET /api/v1/user/me/security-alert/`, `POST /api/v1/user/me/security-alert/{alertId}/acknowledge/`) | the other account security routes (`/user/me/2fa`, list and deletion of the passkeys, `/user/me/password`) and the administration security routes (policy, alerts, sessions and second factor of an agent). Core still serves its own copy of the five routes on the left |
+| the internal routes `/internal/v1/*` | |
 
-This API is the only service holding `JWT_PRIVATE_KEY`. It creates no account and has no
-`jwt`-secured operation: every published route is public (it opens the session) and rate limited.
+This API is the only service holding `JWT_PRIVATE_KEY`. It creates no account. Every `/auth` route
+and the refresh are public (they open the session) and rate limited; the five `/user/me` routes are
+the only `jwt`-secured operations: the Login front has this API as its single upstream, so what it
+calls with the session it has just opened is served here (`src/endpoints/v1/user/me/`, the
+registration shares `enrolment::passkey` with the mandatory enrolment).
 `tests/mair_1237_contract_parity.rs` fails when a published operation is not one of the routes above,
-declares a `security`, or differs from the contract Core published for it
+when a route other than those five declares a `security`, or when one differs from the contract Core published for it
 (`tests/fixtures/core_auth_contract.json`: paths, methods, `operationId`s, parameters, request and
 response schemas; texts are left out). Change that fixture only on purpose: the Login front and the
 generated clients are built on it.
@@ -155,7 +159,7 @@ The handler tests (`tests/endpoints/`) run the real routes on a database of thei
   `enrolment::two_factor::{start_enrolment, confirm_enrolment}`, a passkey registered with
   `enrolment::passkey::{start_registration, finish_registration}`, the policy written in SQL, an
   e-mail change recorded with `email_change::publish`.
-- **A probe route for the JWT guards.** This API has no protected route, so the tests that check
+- **A probe route for the JWT guards.** The tests that check
   what a session JWT is worth (refused after a logout, after a refresh replaced it, when forged)
   mount `GET /api/v1/probe` behind `JwtMiddleware` + `session_guard`, the guards every other
   service uses.
@@ -257,8 +261,8 @@ when `SWAGGER_ENABLED=true` (set in the dev and test stacks, never in production
 routes (`endpoints::internal::config`, behind their own guard), `public_config` (the refresh, which
 must not go through `JwtMiddleware`: it is used when the JWT has expired) and `endpoints::config()`
 under `/api`, wrapped in `mairie360_api_lib::security::JwtMiddleware` and `session_guard`. Every
-`/api/v1/auth/*` path is a public path of the middleware (`is_public_path`): the guards stay as a
-safety net for a route added outside `/auth`.
+`/api/v1/auth/*` path is a public path of the middleware (`is_public_path`); the guards protect the
+`/api/v1/user/me/*` routes and stay a safety net for any route added outside `/auth`.
 
 ### State, DB and Redis
 
