@@ -31,9 +31,10 @@ macro_rules! init_app {
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
                         .wrap(JwtMiddleware)
-                        .configure(config)
-                        // Stands for a route of the business API: same guards, any handler.
-                        .route("/v1/probe", web::get().to(actix_web::HttpResponse::Ok)),
+                        // Stands for a route of the business API: same guards, any handler. Registered
+                        // before the `/v1` scope of `config`, which would answer 404 for it otherwise.
+                        .route("/v1/probe", web::get().to(actix_web::HttpResponse::Ok))
+                        .configure(config),
                 ),
         )
         .await
