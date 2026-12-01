@@ -1,7 +1,7 @@
 name: AuthAPI CI/CD
 
-# Pull requests run lint, build and tests; a push to `main` also runs the releases and the
-# integration, ZAP and k6 stacks (the reusable workflow gates them on `refs/heads/main`).
+# Pull requests run lint, build and tests; a push to `main` also runs the releases. The
+# integration, ZAP and k6 stacks are staging gates of the CICD `promote-staging.yml` workflow.
 on:
   workflow_dispatch:
   pull_request:
