@@ -52,8 +52,11 @@ Both services work on the same Postgres database and the same Redis:
   invitation and forgot-password tokens (`<token>/forgot_password_email`), the first-connection
   token, the session state (`session:<sid>`) and the revocation list (`revoked:<sid>`).
 - **Sessions**: `sessions` rows are written here (sign-in, refresh, `auth/logout`) and by the
-  business API (revocations). Both publish revoked sessions with
-  `session_revocation::publish_revoked_sessions`.
+  business API (revocations). Both publish revoked sessions with the lib's
+  `jwt_manager::publish_revoked_sessions` (wrapped by `session_revocation::publish_revoked_sessions`,
+  MAIR-1292): each write is retried with a growing pause, then logged `[CRITICAL]`. The `active` state the
+  lib caches after a database check lives 60 s at most, so a revocation lost by Redis is ignored for a
+  minute at most. `JWT_REQUIRE_SESSION` (JWTs without `sid` refused) is set by Deploiment in staging and prod.
 - **Second factor and passkeys**: `user_totp`, `user_backup_codes`, `user_passkeys` and
   `two_factor_policy` are read here to sign in and written here only by the mandatory enrolment
   (`/auth/2fa/*`, `/auth/passkey/setup*`, shared code in `src/endpoints/v1/auth/enrolment/`). The

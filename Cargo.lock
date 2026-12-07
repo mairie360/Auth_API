@@ -2689,7 +2689,7 @@ dependencies = [
 [[package]]
 name = "mairie360_api_lib"
 version = "7.0.0"
-source = "git+https://github.com/mairie360/API_lib?branch=mair-1290-atomic-redis-counters#4db7d6c7139b5c519736e4f55069fbf562bf3d42"
+source = "git+https://github.com/mairie360/API_lib?branch=mair-1292-revocation-retries#a143a3d1e427284bce926818dd94de74e7a40b83"
 dependencies = [
  "actix-web",
  "anyhow",
