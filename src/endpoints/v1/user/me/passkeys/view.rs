@@ -1,5 +1,7 @@
 use crate::endpoints::v1::auth::enrolment::passkey::MAX_LABEL_LENGTH;
-use crate::endpoints::validation::{check_label, Validate, ValidationError};
+use crate::endpoints::validation::{
+    check_label, check_opaque, Validate, ValidationError, MAX_PASSWORD_LENGTH,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
@@ -99,5 +101,69 @@ impl std::fmt::Display for PasskeyRenameView {
 impl Validate for PasskeyRenameView {
     fn validate(&self) -> Result<(), ValidationError> {
         check_label("label", &self.label, MAX_LABEL_LENGTH)
+    }
+}
+
+/// Longest second-factor code accepted: a TOTP code or a backup code.
+pub const MAX_REVERIFICATION_CODE_LENGTH: usize = 32;
+
+/// Proof that the agent at the keyboard owns the account, asked before a passkey is added: exactly
+/// one of the current password or a second-factor code (TOTP, or a backup code when the policy
+/// accepts them). A session JWT alone never adds a passkey.
+#[derive(Deserialize, Serialize, ToSchema, Default)]
+pub struct PasskeyReverificationView {
+    /// Current password of the account.
+    #[schema(max_length = 255, example = "your-current-password")]
+    current_password: Option<String>,
+    /// Current code of the authenticator app (6 digits) or an unused backup code.
+    #[schema(max_length = 32, example = "123456")]
+    code: Option<String>,
+}
+
+/// The proof given by [`PasskeyReverificationView`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reverification<'a> {
+    Password(&'a str),
+    Code(&'a str),
+}
+
+impl PasskeyReverificationView {
+    #[must_use]
+    pub fn new(current_password: Option<&str>, code: Option<&str>) -> Self {
+        Self {
+            current_password: current_password.map(str::to_string),
+            code: code.map(str::to_string),
+        }
+    }
+
+    /// The proof to check; validation guarantees there is exactly one.
+    #[must_use]
+    pub fn proof(&self) -> Option<Reverification<'_>> {
+        match (self.current_password.as_deref(), self.code.as_deref()) {
+            (Some(password), None) => Some(Reverification::Password(password)),
+            (None, Some(code)) => Some(Reverification::Code(code.trim())),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for PasskeyReverificationView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PasskeyReverificationView {{ [PROTECTED] }}")
+    }
+}
+
+impl Validate for PasskeyReverificationView {
+    fn validate(&self) -> Result<(), ValidationError> {
+        match (&self.current_password, &self.code) {
+            (Some(password), None) => {
+                check_opaque("current_password", password, MAX_PASSWORD_LENGTH)
+            }
+            (None, Some(code)) => check_opaque("code", code.trim(), MAX_REVERIFICATION_CODE_LENGTH),
+            _ => Err(ValidationError::new(
+                "current_password",
+                "give exactly one of `current_password` or `code`",
+            )),
+        }
     }
 }

@@ -52,6 +52,11 @@ pub enum PasskeyError {
     NotFound,
     /// This credential is already registered.
     AlreadyRegistered,
+    /// The current password or the second-factor code given to add a passkey is wrong, or the
+    /// account has no such factor.
+    ReverificationFailed,
+    /// A second-factor code was given but the instance cannot open the TOTP secrets.
+    ReverificationUnavailable,
     TooManyRequests(u64),
     DatabaseError,
 }
@@ -64,6 +69,12 @@ impl std::fmt::Display for PasskeyError {
             Self::InvalidRegistration => write!(f, "Invalid or expired passkey registration."),
             Self::NotFound => write!(f, "Passkey not found."),
             Self::AlreadyRegistered => write!(f, "This passkey is already registered."),
+            Self::ReverificationFailed => {
+                write!(f, "The current password or the code is incorrect.")
+            }
+            Self::ReverificationUnavailable => {
+                write!(f, "The second factor cannot be checked on this instance.")
+            }
             Self::TooManyRequests(_) => write!(f, "Too many requests, please try again later."),
             Self::DatabaseError => write!(f, "An error occurred while accessing the database."),
         }
@@ -78,6 +89,8 @@ impl ResponseError for PasskeyError {
             Self::InvalidRegistration => StatusCode::BAD_REQUEST,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::AlreadyRegistered => StatusCode::CONFLICT,
+            Self::ReverificationFailed => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::ReverificationUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
