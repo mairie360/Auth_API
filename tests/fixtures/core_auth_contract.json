@@ -1410,6 +1410,15 @@
               }
             }
           },
+          "422": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "429": {
             "headers": {
               "Retry-After": {

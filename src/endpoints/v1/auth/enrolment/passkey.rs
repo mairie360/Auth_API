@@ -89,7 +89,7 @@ impl ResponseError for PasskeyError {
             Self::InvalidRegistration => StatusCode::BAD_REQUEST,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::AlreadyRegistered => StatusCode::CONFLICT,
-            Self::ReverificationFailed => StatusCode::FORBIDDEN,
+            Self::ReverificationFailed => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ReverificationUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,

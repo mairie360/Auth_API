@@ -147,7 +147,14 @@ async fn reverify(
         ),
         (
             status = 403,
-            description = "The administrator does not accept passkeys (two-factor policy), or the current password or the second-factor code is wrong (also when the account has no second factor).",
+            description = "The administrator does not accept passkeys (two-factor policy).",
+            body = String,
+            content_type = "text/plain",
+            example = json!("Passkeys are not allowed on this instance.")
+        ),
+        (
+            status = 422,
+            description = "The current password or the second-factor code is wrong (also when the account has no second factor, or when the code was already spent). Distinct from `403` so that the screen can ask for the proof again instead of saying passkeys are refused.",
             body = String,
             content_type = "text/plain",
             example = json!("The current password or the code is incorrect.")

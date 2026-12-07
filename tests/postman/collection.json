@@ -5967,8 +5967,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 403\", function () {",
-                  "    pm.response.to.have.status(403);",
+                  "pm.test(\"Status is 422\", function () {",
+                  "    pm.response.to.have.status(422);",
                   "});",
                   "pm.test('Refused as a wrong proof', () => pm.expect(pm.response.text()).to.include('incorrect'));"
                 ]
