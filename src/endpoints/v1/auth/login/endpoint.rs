@@ -1,6 +1,5 @@
 use super::view::{LoginResponseView, LoginView, PasskeyOfferView};
 use crate::client_ip::client_ip;
-use crate::database::auth::change_password::ChangePasswordQueryView;
 use crate::database::auth::login::LoginUserQueryView;
 use crate::database::ids::id_from_sql;
 use crate::database::sessions::create_session::CreateSessionQueryView;
@@ -19,7 +18,7 @@ use actix_web::{http::StatusCode, post, web, HttpRequest, HttpResponse, Responde
 use mairie360_api_lib::database::error::DbError;
 use mairie360_api_lib::error::ApiLibError;
 use mairie360_api_lib::password::{hash_password, is_hashed, verify_password};
-use mairie360_api_lib::smart_db::{SmartDatabase, SmartTransaction};
+use mairie360_api_lib::smart_db::SmartTransaction;
 use mairie360_api_lib::state::AppState;
 use std::sync::LazyLock;
 use uuid::Uuid;
