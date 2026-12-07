@@ -1,5 +1,5 @@
 pub mod doc;
-mod refresh;
+pub(crate) mod refresh;
 
 use actix_web::web;
 

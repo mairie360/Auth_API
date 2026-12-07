@@ -8,6 +8,7 @@ use crate::endpoints::v1::auth::logout::doc::LogoutDoc;
 use crate::endpoints::v1::auth::passkey::doc::PasskeyLoginDoc;
 use crate::endpoints::v1::auth::passkey_setup::doc::PasskeySetupDoc;
 use crate::endpoints::v1::auth::reset_password::doc::ResetPasswordDoc;
+use crate::endpoints::v1::auth::session_handoff::doc::SessionHandoffDoc;
 use crate::endpoints::v1::auth::two_factor_setup::doc::TwoFactorSetupDoc;
 use utoipa::OpenApi;
 
@@ -23,6 +24,7 @@ use utoipa::OpenApi;
     (path = "/passkey", api = PasskeyLoginDoc),
     (path = "/passkey", api = PasskeySetupDoc),
     (path = "/reset_password", api = ResetPasswordDoc),
+    (path = "/session", api = SessionHandoffDoc),
     (path = "/2fa", api = TwoFactorSetupDoc),
 ))]
 pub struct AuthDoc;

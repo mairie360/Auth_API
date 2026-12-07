@@ -4,6 +4,7 @@ mod auth_password;
 mod forgot_password;
 mod mair_1237_internal_routes;
 mod mair_1238_login_screens;
+mod mair_1287_session_handoff;
 mod mair_692_logout_by_refresh_token;
 mod mair_696_email_change;
 mod mair_757_password_policy;

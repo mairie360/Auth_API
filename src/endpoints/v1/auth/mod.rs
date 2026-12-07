@@ -10,6 +10,7 @@ pub mod logout;
 pub mod passkey;
 pub mod passkey_setup;
 pub mod reset_password;
+pub mod session_handoff;
 pub mod two_factor_setup;
 
 use actix_web::web;
@@ -32,6 +33,8 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             .service(passkey_setup::endpoint::passkey_setup_options)
             .service(passkey_setup::endpoint::passkey_setup)
             .service(reset_password::endpoint::reset_password)
+            .service(session_handoff::endpoint::session_handoff)
+            .service(session_handoff::endpoint::session_exchange)
             .service(two_factor_setup::endpoint::setup_login_two_factor)
             .service(two_factor_setup::endpoint::confirm_login_two_factor),
     );
