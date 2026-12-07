@@ -24,11 +24,11 @@ jobs:
       contents: write
       packages: write
       actions: read
-    uses: mairie360/CICD/.github/workflows/promote-prod.yml@v5.16.1
+    uses: mairie360/CICD/.github/workflows/promote-prod.yml@8eb6151f5ac29bcd0c5ec058617e80e5a741ecd0 # v5.16.1
     with:
       stack: apis
       package_name: auth-api
-      cicd_version: v5.16.1
+      cicd_version: "8eb6151f5ac29bcd0c5ec058617e80e5a741ecd0" # v5.16.1
       sha: ${{ inputs.sha }}
     secrets:
       N8N_WEBHOOK_SECRET: ${{ secrets.N8N_WEBHOOK_SECRET }}
