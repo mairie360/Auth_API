@@ -2,7 +2,7 @@ use crate::common::core_db_url;
 use crate::common::get_raw_pool;
 use actix_web::{http::StatusCode, test, web, App};
 use auth_api::endpoints::{config, public_config};
-use mairie360_api_lib::{password::is_hashed, security::JwtMiddleware, state::AppState};
+use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
 use serde_json::json;
 use sqlx::Row;
 
