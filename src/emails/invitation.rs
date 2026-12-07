@@ -2,7 +2,7 @@ use mairie360_api_lib::redis::redis_interface::Redis;
 use uuid::Uuid;
 
 use super::AccountEmails;
-use crate::redis_keys::{set_token, INVITATION_TTL_SECONDS};
+use crate::redis_keys::{set_current_reset_link, set_token, INVITATION_TTL_SECONDS};
 
 /// Why [`invite_account`] could not invite an address.
 #[derive(Debug)]
@@ -41,6 +41,9 @@ pub async fn invite_account(
     let token = Uuid::new_v4().to_string();
     let email_key = format!("{token}/forgot_password_email");
     set_token(redis, &email_key, email, INVITATION_TTL_SECONDS)
+        .await
+        .map_err(|e| InviteError::Token(e.to_string()))?;
+    set_current_reset_link(redis, email, &token, INVITATION_TTL_SECONDS)
         .await
         .map_err(|e| InviteError::Token(e.to_string()))?;
     if let Err(e) = emails

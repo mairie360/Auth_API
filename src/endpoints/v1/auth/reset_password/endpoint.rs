@@ -12,7 +12,7 @@ use crate::endpoints::v1::auth::reset_password::view::{
 use crate::endpoints::validation::ValidatedJson;
 use crate::passwords;
 use crate::rate_limit::{ip_key, too_many_requests_response, RateLimits};
-use crate::redis_keys::INVITATION_TTL_SECONDS;
+use crate::redis_keys::{current_reset_link_key, pending_reset_key, INVITATION_TTL_SECONDS};
 use crate::second_factor::SecretCipher;
 use crate::session_revocation::{publish_revoked_sessions, revoke_all_user_sessions_in};
 use crate::two_factor;
@@ -138,7 +138,7 @@ async fn reset_pwd(
     smart_db: &SmartDatabase,
     redis: &Redis,
     spent_key: String,
-    link_keys: [&str; 2],
+    link_keys: [&str; 3],
     new_password: &str,
     user_id: u64,
 ) -> Result<Vec<Uuid>, ResetPasswordError> {
@@ -219,6 +219,20 @@ async fn reset_password_trigger(
             return Err(ResetPasswordError::UnknownToken);
         }
     };
+    // Only the last link e-mailed to the address still works: an older one (another spelling of
+    // the address, a forgotten-password link after an invitation) is refused like an unknown token.
+    // A link issued before this check existed has no current link to compare with and is accepted.
+    let current_key = current_reset_link_key(&email);
+    match redis.secure_get::<String>(&current_key).await {
+        Ok(Some(current)) if current != view.token() => {
+            return Err(ResetPasswordError::UnknownToken);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!("Failed to read the current reset link: {e:?}");
+            return Err(ResetPasswordError::RedisError);
+        }
+    }
     let user_id = get_user_id(smart_db, &email).await?;
     // Checked before the token is consumed, so the e-mailed link stays usable for another try.
     password_identity::check(
@@ -249,12 +263,12 @@ async fn reset_password_trigger(
         }
     }
 
-    let reversed_key = format!("{email}/forgot_password_token");
+    let reversed_key = pending_reset_key(&email);
     let revoked = reset_pwd(
         smart_db,
         redis,
         format!("{}/forgot_password_spent", view.token()),
-        [&reversed_key, &key],
+        [&reversed_key, &key, &current_key],
         view.new_password(),
         user_id,
     )

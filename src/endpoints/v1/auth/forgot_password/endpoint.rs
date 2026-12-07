@@ -6,7 +6,9 @@ use crate::emails::AccountEmails;
 use crate::endpoints::v1::auth::forgot_password::view::ForgotPasswordView;
 use crate::endpoints::validation::ValidatedJson;
 use crate::rate_limit::{email_key, ip_key, too_many_requests_response, RateLimits};
-use crate::redis_keys::{set_token, FORGOT_PASSWORD_TTL_SECONDS};
+use crate::redis_keys::{
+    pending_reset_key, set_current_reset_link, set_token, FORGOT_PASSWORD_TTL_SECONDS,
+};
 use actix_web::http::StatusCode;
 use actix_web::{post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use mairie360_api_lib::smart_db::SmartDatabase;
@@ -86,7 +88,7 @@ async fn trigger(
     };
     let token = Uuid::new_v4().to_string();
     let redis = state.get_redis();
-    let token_key = format!("{email}/forgot_password_token");
+    let token_key = pending_reset_key(email);
     let email_key = format!("{token}/forgot_password_email");
     set_token(redis, &token_key, &token, FORGOT_PASSWORD_TTL_SECONDS)
         .await
@@ -95,6 +97,12 @@ async fn trigger(
             ResetPasswordError::Redis
         })?;
     set_token(redis, &email_key, email, FORGOT_PASSWORD_TTL_SECONDS)
+        .await
+        .map_err(|e| {
+            tracing::error!("Redis Error: {e}");
+            ResetPasswordError::Redis
+        })?;
+    set_current_reset_link(redis, email, &token, FORGOT_PASSWORD_TTL_SECONDS)
         .await
         .map_err(|e| {
             tracing::error!("Redis Error: {e}");
@@ -121,7 +129,7 @@ async fn forgot_password_trigger(
 ) -> Result<(), ResetPasswordError> {
     let token = state
         .get_redis()
-        .secure_get::<String>(&format!("{}/forgot_password_token", view.email()))
+        .secure_get::<String>(&pending_reset_key(view.email()))
         .await;
     // A reset is already waiting for this address: answer as if a new e-mail had been sent.
     if matches!(token, Ok(Some(_))) {

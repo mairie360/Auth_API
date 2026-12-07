@@ -253,3 +253,100 @@ async fn mair_694_a_differently_cased_address_gets_one_reset_email() {
         Some(fake_resend::reset_token(&sent[0]).as_str())
     );
 }
+
+macro_rules! reset {
+    ($app:expr, $token:expr) => {{
+        let req = test::TestRequest::post()
+            .uri("/api/v1/auth/reset_password")
+            .set_json(json!({
+                "token": $token,
+                "new_password": "a-brand-new-password-1289",
+                "device_info": "test"
+            }))
+            .to_request();
+        test::call_service(&$app, req).await.status()
+    }};
+}
+
+/// MAIR-1289: every spelling of the address shares one pending-reset key, the canonical one.
+#[tokio::test]
+#[serial(fake_resend)]
+async fn mair_1289_two_spellings_of_the_address_share_one_reset_key() {
+    let host = crate::common::own_db_url().await;
+    let (_redis, redis_config) = start_redis_container().await;
+    let state = web::Data::new(AppState::new(redis_config.url.clone(), core_db_url().await).await);
+    let app = init_app!(state);
+    let (email, _) = known_email(&host, &unique_marker("spelling")).await;
+    let shouted = email.to_uppercase();
+
+    let (status, _) = forgot!(app, shouted);
+    assert_eq!(status, StatusCode::OK);
+    fake_resend::wait_sent_to(&email, 1).await;
+    let (status, _) = forgot!(app, format!(" {email} "));
+    assert_eq!(status, StatusCode::OK);
+    fake_resend::settle().await;
+
+    let redis = state.get_redis();
+    let canonical: Option<String> = redis
+        .secure_get(&format!("{email}/forgot_password_token"))
+        .await
+        .unwrap();
+    assert!(
+        canonical.is_some(),
+        "the canonical key holds the pending link"
+    );
+    let spelled: Option<String> = redis
+        .secure_get(&format!("{shouted}/forgot_password_token"))
+        .await
+        .unwrap();
+    assert!(spelled.is_none(), "no key per spelling");
+    assert_eq!(
+        fake_resend::sent_to(&email).len(),
+        1,
+        "one link for both spellings"
+    );
+}
+
+/// MAIR-1289: only the last link e-mailed to an address works, and a reset ends every link of the
+/// account, an older invitation included.
+#[tokio::test]
+#[serial(fake_resend)]
+async fn mair_1289_a_reset_invalidates_every_pending_link_of_the_account() {
+    let host = crate::common::own_db_url().await;
+    let (_redis, redis_config) = start_redis_container().await;
+    let state = web::Data::new(AppState::new(redis_config.url.clone(), core_db_url().await).await);
+    let app = init_app!(state);
+    let (email, _) = known_email(&host, &unique_marker("every_link")).await;
+    let redis = state.get_redis();
+
+    // An older link of the account, e-mailed with another spelling of the address (an invitation
+    // stores the address as the account holds it).
+    let older = uuid::Uuid::new_v4().to_string();
+    redis
+        .set_ex(
+            &format!("{older}/forgot_password_email"),
+            email.to_uppercase().as_str(),
+            900,
+        )
+        .await
+        .unwrap();
+    // The agent asks again: the new link replaces it.
+    let (status, _) = forgot!(app, email);
+    assert_eq!(status, StatusCode::OK);
+    let sent = fake_resend::wait_sent_to(&email, 1).await;
+    let current = fake_resend::reset_token(&sent[0]);
+
+    assert_eq!(
+        reset!(app, older),
+        StatusCode::UNAUTHORIZED,
+        "an older link no longer resets the password"
+    );
+    assert!(reset!(app, current).is_success());
+    assert_eq!(reset!(app, current), StatusCode::UNAUTHORIZED, "single use");
+    assert_eq!(reset!(app, older), StatusCode::UNAUTHORIZED);
+    let left: Option<String> = redis
+        .secure_get(&format!("{email}/reset_link_current"))
+        .await
+        .unwrap();
+    assert!(left.is_none(), "the reset ends the current link");
+}
