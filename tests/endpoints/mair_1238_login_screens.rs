@@ -8,7 +8,9 @@ use actix_web::{http::StatusCode, test, web, App};
 use auth_api::database::sessions::create_session::CreateSessionQueryView;
 use auth_api::endpoints::session_guard::session_guard;
 use auth_api::endpoints::{config, public_config};
+use auth_api::endpoints::v1::auth::enrolment::two_factor::{confirm_enrolment, start_enrolment};
 use auth_api::passkeys::Passkeys;
+use auth_api::second_factor::{code_for_step, now_unix, step_at, SecretCipher};
 use auth_api::session_jwt::generate_session_jwt;
 use auth_api::session_revocation::publish_revoked_sessions;
 use base64::Engine as _;
@@ -28,6 +30,19 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 });
 
 const PASSWORD: &str = "Correct!Pass123";
+
+/// Key of the TOTP secrets, as `main.rs` registers it from `TOTP_ENCRYPTION_KEY`.
+fn cipher() -> web::Data<SecretCipher> {
+    web::Data::new(
+        SecretCipher::from_base64(&base64::engine::general_purpose::STANDARD.encode([9u8; 32]))
+            .unwrap(),
+    )
+}
+
+/// The proof asked before a passkey is added (MAIR-1286).
+fn reverification() -> Value {
+    json!({ "current_password": PASSWORD })
+}
 const RP_ID: &str = "localhost";
 const ORIGIN: &str = "https://localhost";
 
@@ -40,7 +55,8 @@ macro_rules! init_app {
     ($state:expr, $passkeys:expr) => {{
         let app = App::new()
             .app_data($state.clone())
-            .app_data(fake_resend::account_emails());
+            .app_data(fake_resend::account_emails())
+            .app_data(cipher());
         let app = match &$passkeys {
             Some(passkeys) => app.app_data(passkeys.clone()),
             None => app,
@@ -156,6 +172,7 @@ macro_rules! credential_for {
             test::TestRequest::post()
                 .uri(OPTIONS)
                 .insert_header($auth.clone())
+                .set_json(reverification())
         );
         assert_eq!(status, StatusCode::OK, "registration options: {body}");
         let options = for_software_authenticator(&body["options"]);
@@ -371,6 +388,7 @@ async fn mair_1238_the_registration_follows_the_policy_and_the_configuration() {
         test::TestRequest::post()
             .uri(OPTIONS)
             .insert_header(auth.clone())
+            .set_json(reverification())
     );
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(text, "Passkeys are not configured.");
@@ -386,6 +404,7 @@ async fn mair_1238_the_registration_follows_the_policy_and_the_configuration() {
         test::TestRequest::post()
             .uri(OPTIONS)
             .insert_header(auth.clone())
+            .set_json(reverification())
     );
     sqlx::query("UPDATE two_factor_policy SET passkey_allowed = true")
         .execute(&env.raw)
@@ -521,4 +540,141 @@ async fn mair_1238_an_alert_of_another_agent_is_neither_shown_nor_acknowledged()
             .insert_header(other_auth)
     );
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// Starts a TOTP for `user_id` like the settings of the business API do; returns its base32 secret.
+async fn enrol_totp(state: &AppState, user_id: i32) -> String {
+    let user_id = u64::try_from(user_id).unwrap();
+    let cipher = cipher();
+    let setup = start_enrolment(state, &cipher, user_id).await.unwrap();
+    let code = totp(&setup.secret, step_at(now_unix()));
+    confirm_enrolment(state, &cipher, user_id, &code)
+        .await
+        .unwrap();
+    setup.secret
+}
+
+fn totp(secret_base32: &str, step: u64) -> String {
+    let secret = data_encoding::BASE32_NOPAD
+        .decode(secret_base32.as_bytes())
+        .unwrap();
+    code_for_step(&secret, step)
+}
+
+#[actix_web::test]
+#[serial]
+async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
+    let env = env().await;
+    let app = init_app!(env.state, env.passkeys);
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(&env.state, id).await;
+
+    for (body, expected) in [
+        (json!({}), StatusCode::BAD_REQUEST),
+        (
+            json!({ "current_password": PASSWORD, "code": "123456" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "current_password": "Wrong!Pass123" }),
+            StatusCode::FORBIDDEN,
+        ),
+        // The account has no second factor: a code proves nothing.
+        (json!({ "code": "123456" }), StatusCode::FORBIDDEN),
+    ] {
+        let (status, _, text) = call!(
+            app,
+            test::TestRequest::post()
+                .uri(OPTIONS)
+                .insert_header(auth.clone())
+                .set_json(body.clone())
+        );
+        assert_eq!(status, expected, "{body}: {text}");
+    }
+    let (status, _, _) = call!(
+        app,
+        test::TestRequest::post()
+            .uri(OPTIONS)
+            .insert_header(auth.clone())
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "no body at all");
+
+    // No ceremony was started by a refused proof: an answer registers nothing.
+    let (status, _, _) = call!(
+        app,
+        test::TestRequest::post()
+            .uri(PASSKEYS)
+            .insert_header(auth.clone())
+            .set_json(json!({ "label": "Stolen", "credential": {
+                "id": "AAAA", "rawId": "AAAA", "type": "public-key",
+                "response": { "attestationObject": "AAAA", "clientDataJSON": "AAAA" }
+            } }))
+    );
+    assert_ne!(status, StatusCode::CREATED);
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_passkeys WHERE user_id = $1")
+        .bind(id)
+        .fetch_one(&env.raw)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[actix_web::test]
+#[serial]
+async fn mair_1286_the_current_password_or_a_totp_code_starts_the_registration() {
+    let env = env().await;
+    let app = init_app!(env.state, env.passkeys);
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(&env.state, id).await;
+
+    let (status, body, _) = call!(
+        app,
+        test::TestRequest::post()
+            .uri(OPTIONS)
+            .insert_header(auth.clone())
+            .set_json(reverification())
+    );
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["options"]["publicKey"]["challenge"].is_string());
+
+    let secret = enrol_totp(&env.state, id).await;
+    let (status, _, text) = call!(
+        app,
+        test::TestRequest::post()
+            .uri(OPTIONS)
+            .insert_header(auth.clone())
+            .set_json(json!({ "code": totp(&secret, step_at(now_unix()) + 1) }))
+    );
+    assert_eq!(status, StatusCode::OK, "{text}");
+
+    // The step is spent: the same code does not prove anything a second time.
+    let (status, _, _) = call!(
+        app,
+        test::TestRequest::post()
+            .uri(OPTIONS)
+            .insert_header(auth.clone())
+            .set_json(json!({ "code": totp(&secret, step_at(now_unix()) + 1) }))
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[actix_web::test]
+#[serial]
+async fn mair_1286_a_passkey_is_registered_end_to_end_after_the_password_is_given_again() {
+    let env = env().await;
+    let app = init_app!(env.state, env.passkeys);
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(&env.state, id).await;
+
+    let mut device = SoftPasskey::new(true);
+    let credential = credential_for!(app, device, auth);
+    let (status, body, text) = call!(
+        app,
+        test::TestRequest::post()
+            .uri(PASSKEYS)
+            .insert_header(auth.clone())
+            .set_json(json!({ "label": "Town hall laptop", "credential": credential }))
+    );
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    assert_eq!(body["label"], "Town hall laptop");
 }

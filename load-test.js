@@ -420,16 +420,21 @@ const policyHandlers = {
     }),
   // Passkey proposed by the Login screen after a password sign-in: the challenge, a forged answer the
   // route refuses (400), and the name of a passkey that does not exist (404).
+  // MAIR-1286: the challenge needs the current password of the signed-in account, not only its JWT.
   'POST /api/v1/user/me/passkeys/options/': ({ request }) =>
-    withPasskeysAllowed(() =>
-      check(request(), {
+    withPasskeysAllowed(() => {
+      const headers = bearer(login(activeAccount('pk-options')).jwt);
+      return check(request({ body: { current_password: PASSWORD }, headers }), {
         'passkey registration options 200': (r) => r.status === 200 && !!r.json('options.publicKey.challenge'),
-      })),
+      });
+    }),
   'POST /api/v1/user/me/passkeys/': ({ request }) =>
     withPasskeysAllowed(() => {
-      fixture('POST', '/api/v1/user/me/passkeys/options/', {});
+      const headers = bearer(login(activeAccount('pk-register')).jwt);
+      fixture('POST', '/api/v1/user/me/passkeys/options/', { current_password: PASSWORD }, { headers });
       return check(
         request({
+          headers,
           body: { label: 'k6', credential: FORGED_REGISTRATION },
           params: { responseCallback: http.expectedStatuses(400) },
         }),
