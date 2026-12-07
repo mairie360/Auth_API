@@ -414,6 +414,11 @@ so a role change reaches the JWT at the next refresh only. The BFFs read the rol
 `sessionRole`) instead of calling `/user/me/`; older JWTs may have an empty `role`. There is no
 `roles` claim any more (tokens signed with one still decode: unknown claims are ignored).
 
+`POST /auth/forgot_password` answers its empty `200` before anything else (MAIR-1288): the account lookup, the
+token and the e-mail run in a spawned task, so a known address does not answer later than an unknown one; their
+failures are logged, never answered (no `500`), and the unsent token is still dropped. Tests wait for that work
+with `fake_resend::wait_sent_to` / `settle`.
+
 Argon2: hash and verify passwords through `crate::passwords::{hash, verify}`, which run on actix's
 blocking pool (`web::block`), never by calling `mairie360_api_lib::password::{hash_password, verify_password}` from a
 handler: inline, each hash blocks the worker thread and every request queued on it.

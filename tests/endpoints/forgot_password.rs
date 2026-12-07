@@ -64,8 +64,10 @@ async fn known_and_unknown_emails_get_the_same_answer() {
 
     let unknown = forgot!(app, unknown_email);
     let known = forgot!(app, known_email);
+    fake_resend::wait_sent_to(&known_email, 1).await;
     // A reset is now pending for the known address: a second request must look the same too.
     let pending = forgot!(app, known_email);
+    fake_resend::settle().await;
 
     assert_eq!(unknown.0, StatusCode::OK, "{:?}", unknown.1);
     assert_eq!(known, unknown, "known e-mail answered differently");
@@ -116,7 +118,7 @@ async fn the_reset_email_is_the_resend_template_from_no_reply() {
     let (status, _) = forgot!(app, email);
 
     assert_eq!(status, StatusCode::OK);
-    let sent = fake_resend::sent_to(&email);
+    let sent = fake_resend::wait_sent_to(&email, 1).await;
     assert_eq!(sent.len(), 1, "{sent:?}");
     let body = &sent[0];
     assert_eq!(body["from"], "Mairie 360 <no-reply@mairie360.test>");
@@ -150,14 +152,16 @@ async fn an_archived_account_gets_no_email() {
     let (status, _) = forgot!(app, email);
 
     assert_eq!(status, StatusCode::OK);
+    fake_resend::settle().await;
     assert!(fake_resend::sent_to(&email).is_empty());
 }
 
 /// When Resend refuses the e-mail, the token nobody received is dropped: the user can ask again
-/// at once instead of waiting for it to expire.
+/// at once instead of waiting for it to expire. The answer is the same `200` (MAIR-1288): the
+/// failure happens after it.
 #[tokio::test]
 #[serial(fake_resend)]
-async fn an_unsent_email_answers_500_and_can_be_requested_again() {
+async fn mair_1288_an_unsent_email_answers_200_leaves_no_token_and_can_be_requested_again() {
     let host = crate::common::own_db_url().await;
     let (_redis, redis_config) = start_redis_container().await;
     let state = web::Data::new(AppState::new(redis_config.url.clone(), core_db_url().await).await);
@@ -167,7 +171,8 @@ async fn an_unsent_email_answers_500_and_can_be_requested_again() {
     {
         let _failing = FailingGuard::set();
         let (status, body) = forgot!(app, email);
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body:?}");
+        assert_eq!(status, StatusCode::OK, "{body:?}");
+        fake_resend::settle().await;
     }
     let token: Option<String> = state
         .get_redis()
@@ -178,13 +183,14 @@ async fn an_unsent_email_answers_500_and_can_be_requested_again() {
 
     let (status, _) = forgot!(app, email);
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(fake_resend::sent_to(&email).len(), 1);
+    assert_eq!(fake_resend::wait_sent_to(&email, 1).await.len(), 1);
 }
 
-/// Without a mailer registered, a known address answers `500` and leaves no token behind.
+/// Without a mailer registered, a known address leaves no token behind (and still answers the
+/// same `200`, MAIR-1288).
 #[tokio::test]
 #[serial(fake_resend)]
-async fn without_a_mailer_a_known_address_answers_500() {
+async fn mair_1288_without_a_mailer_a_known_address_answers_200_and_leaves_no_token() {
     let host = crate::common::own_db_url().await;
     let (_redis, redis_config) = start_redis_container().await;
     let state = web::Data::new(AppState::new(redis_config.url.clone(), core_db_url().await).await);
@@ -201,7 +207,8 @@ async fn without_a_mailer_a_known_address_answers_500() {
 
     let (status, _) = forgot!(app, email);
 
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::OK);
+    fake_resend::settle().await;
     let token: Option<String> = state
         .get_redis()
         .secure_get(&format!("{email}/forgot_password_token"))
@@ -226,12 +233,13 @@ async fn mair_694_a_differently_cased_address_gets_one_reset_email() {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     // The answer is `200` whether or not the address matched: check the delivery itself.
     assert_eq!(
-        fake_resend::sent_to(&email).len(),
+        fake_resend::wait_sent_to(&email, 1).await.len(),
         1,
         "the padded, upper-case address must reach the account"
     );
     let (status, _) = forgot!(app, email.replacen('j', "J", 1));
     assert_eq!(status, StatusCode::OK);
+    fake_resend::settle().await;
 
     let sent = fake_resend::sent_to(&email);
     assert_eq!(sent.len(), 1, "one e-mail for every case variant: {sent:?}");
