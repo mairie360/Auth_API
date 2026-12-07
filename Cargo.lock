@@ -2689,8 +2689,7 @@ dependencies = [
 [[package]]
 name = "mairie360_api_lib"
 version = "7.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a387de6b15019f324614d231f5b60367d790e011dd2d79c01eefabf0a03b4aa4"
+source = "git+https://github.com/mairie360/API_lib?branch=mair-1290-atomic-redis-counters#4db7d6c7139b5c519736e4f55069fbf562bf3d42"
 dependencies = [
  "actix-web",
  "anyhow",
@@ -4835,7 +4834,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
