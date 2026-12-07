@@ -58,7 +58,7 @@ impl ResponseError for PasskeyLoginError {
 }
 
 /// Both routes spend the sign-in budget of the client address (shared with the password login).
-fn spend_budget(
+async fn spend_budget(
     limits: Option<&RateLimits>,
     ip: std::net::IpAddr,
 ) -> Result<(), PasskeyLoginError> {
@@ -66,6 +66,7 @@ fn spend_budget(
         limits
             .login_per_ip
             .hit(&ip_key(ip))
+            .await
             .map_err(|refused| PasskeyLoginError::TooManyRequests(refused.retry_after_seconds))?;
     }
     Ok(())
@@ -139,7 +140,7 @@ pub async fn passkey_login_options(
     relying_party: Option<web::Data<Passkeys>>,
     request: HttpRequest,
 ) -> Result<impl Responder, PasskeyLoginError> {
-    spend_budget(limits.as_ref().map(web::Data::get_ref), client_ip(&request))?;
+    spend_budget(limits.as_ref().map(web::Data::get_ref), client_ip(&request)).await?;
     let relying_party = relying_party.ok_or(PasskeyLoginError::Unavailable)?;
     let policy = two_factor::load_policy(state.get_smart_db())
         .await
@@ -251,7 +252,7 @@ pub async fn passkey_login(
 ) -> Result<impl Responder, PasskeyLoginError> {
     let view = payload.into_inner();
     let ip_address = client_ip(&request);
-    spend_budget(limits.as_ref().map(web::Data::get_ref), ip_address)?;
+    spend_budget(limits.as_ref().map(web::Data::get_ref), ip_address).await?;
     let relying_party = relying_party.ok_or(PasskeyLoginError::Unavailable)?;
     let db = state.get_smart_db();
 

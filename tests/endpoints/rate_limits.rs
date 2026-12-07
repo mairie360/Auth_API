@@ -357,3 +357,50 @@ async fn mair_692_logout_shares_the_refresh_budget() {
     .await;
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 }
+
+/// MAIR-1290: two replicas counting in the same Redis spend one budget, so adding replicas no
+/// longer multiplies the attempts an attacker gets.
+#[actix_web::test]
+async fn mair_1290_replicas_share_one_budget_through_redis() {
+    let config = mairie360_api_lib::test_setup::redis_setup::get_shared_redis().await;
+    let redis = mairie360_api_lib::redis::redis_interface::Redis::new(&config.url);
+    let first = RateLimits::default().with_redis(&redis);
+    let second = RateLimits::default().with_redis(&redis);
+    let key = auth_api::rate_limit::email_key(&unique_email());
+
+    // `login_per_email`: 10 per 15 minutes, spent alternately on both replicas.
+    for hit in 0..10 {
+        let replica = if hit % 2 == 0 { &first } else { &second };
+        assert!(replica.login_per_email.hit(&key).await.is_ok(), "hit {hit}");
+    }
+    let refused = first.login_per_email.hit(&key).await.unwrap_err();
+    assert!(refused.retry_after_seconds > 0 && refused.retry_after_seconds <= 15 * 60);
+    assert!(second.login_per_email.hit(&key).await.is_err());
+}
+
+/// MAIR-1290: hits sent at once never overspend the shared budget (one atomic counter).
+#[actix_web::test]
+async fn mair_1290_concurrent_hits_never_overspend_the_shared_budget() {
+    let config = mairie360_api_lib::test_setup::redis_setup::get_shared_redis().await;
+    let redis = mairie360_api_lib::redis::redis_interface::Redis::new(&config.url);
+    let limits = RateLimits::default().with_redis(&redis);
+    let key = auth_api::rate_limit::user_key(u64::from(rand_octet()) + 900_000);
+
+    // `password_check_per_user`: 5 per 15 minutes.
+    let answers =
+        futures_util::future::join_all((0..20).map(|_| limits.password_check_per_user.hit(&key)))
+            .await;
+    assert_eq!(answers.iter().filter(|a| a.is_ok()).count(), 5);
+}
+
+/// MAIR-1290: when Redis cannot be reached the budget still applies, counted on the replica.
+#[actix_web::test]
+async fn mair_1290_without_redis_the_budget_falls_back_to_the_replica() {
+    let unreachable = mairie360_api_lib::redis::redis_interface::Redis::new("redis://127.0.0.1:1");
+    let limits = RateLimits::default().with_redis(&unreachable);
+    let key = auth_api::rate_limit::user_key(1);
+    for _ in 0..5 {
+        assert!(limits.password_check_per_user.hit(&key).await.is_ok());
+    }
+    assert!(limits.password_check_per_user.hit(&key).await.is_err());
+}

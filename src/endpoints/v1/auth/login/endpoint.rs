@@ -447,7 +447,7 @@ async fn login_user(
 }
 
 /// Counts the attempt against the per-address and per-account budgets.
-fn check_rate_limits(
+async fn check_rate_limits(
     limits: Option<&RateLimits>,
     ip_address: std::net::IpAddr,
     email: &str,
@@ -455,11 +455,19 @@ fn check_rate_limits(
     let Some(limits) = limits else {
         return Ok(());
     };
+    let refused = |refused: crate::rate_limit::TooManyRequests| {
+        LoginError::TooManyRequests(refused.retry_after_seconds)
+    };
     limits
         .login_per_ip
         .hit(&ip_key(ip_address))
-        .and_then(|()| limits.login_per_email.hit(&email_key(email)))
-        .map_err(|refused| LoginError::TooManyRequests(refused.retry_after_seconds))
+        .await
+        .map_err(refused)?;
+    limits
+        .login_per_email
+        .hit(&email_key(email))
+        .await
+        .map_err(refused)
 }
 
 #[utoipa::path(
@@ -579,7 +587,8 @@ pub async fn login(
         limits.as_ref().map(web::Data::get_ref),
         ip_address,
         &login_view.email(),
-    )?;
+    )
+    .await?;
 
     let (jwt, refresh_token, user_id) =
         login_user(&login_view, state.clone(), ip_address, secrets.is_some()).await?;

@@ -11,7 +11,7 @@ pub const ACL_PASSWORD: &str = "acl-test-password";
 /// Same lines as the chart's `entrypoint.sh`: `default` off, `admin`, `core-api` (read-write on
 /// `revoked:*` and `session:*`), `project-api` (read-only on `revoked:*`, read-write on `session:*`).
 fn chart_acl_lines() -> Vec<String> {
-    let commands = "+get +set +del +exists +expire";
+    let commands = "+get +set +del +exists +expire +incr +ttl";
     vec![
         "default off resetkeys resetchannels -@all".to_string(),
         format!("admin on >{ACL_PASSWORD} ~* &* allcommands"),

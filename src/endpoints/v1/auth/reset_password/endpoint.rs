@@ -411,6 +411,7 @@ pub async fn reset_password(
         limits
             .password_token_per_ip
             .hit(&ip_key(ip_address))
+            .await
             .map_err(|refused| ResetPasswordError::TooManyRequests(refused.retry_after_seconds))?;
     }
     let (jwt, refresh_token) = reset_password_trigger(
