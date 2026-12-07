@@ -43,7 +43,7 @@ pub async fn invite_account(
     set_token(redis, &email_key, email, INVITATION_TTL_SECONDS)
         .await
         .map_err(|e| InviteError::Token(e.to_string()))?;
-    set_current_reset_link(redis, email, &token, INVITATION_TTL_SECONDS)
+    set_current_reset_link(redis, email, &token)
         .await
         .map_err(|e| InviteError::Token(e.to_string()))?;
     if let Err(e) = emails

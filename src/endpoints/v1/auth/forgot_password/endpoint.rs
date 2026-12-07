@@ -102,7 +102,7 @@ async fn trigger(
             tracing::error!("Redis Error: {e}");
             ResetPasswordError::Redis
         })?;
-    set_current_reset_link(redis, email, &token, FORGOT_PASSWORD_TTL_SECONDS)
+    set_current_reset_link(redis, email, &token)
         .await
         .map_err(|e| {
             tracing::error!("Redis Error: {e}");

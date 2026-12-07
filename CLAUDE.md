@@ -422,8 +422,8 @@ with `fake_resend::wait_sent_to` / `settle`.
 Reset links (MAIR-1289): the per-address keys go through `redis_keys::pending_reset_key` /
 `current_reset_link_key` (address trimmed and lower-cased, one key per account whatever the spelling).
 `{email}/reset_link_current` holds the last link e-mailed (forgot password or invitation, `set_ex`
-overwrites); `POST /auth/reset_password` refuses any other token of that address like an unknown one and deletes
-the key with the link, so a reset ends every pending link of the account. A link issued before that key existed
+overwrites, kept 7 days: the longest link); `POST /auth/reset_password` refuses any other token of that address
+like an unknown one. A reset spends that link and leaves the key, so every older link of the account stays refused. A link issued before that key existed
 (no current key) is still accepted.
 
 Argon2: hash and verify passwords through `crate::passwords::{hash, verify}`, which run on actix's

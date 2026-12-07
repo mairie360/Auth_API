@@ -348,5 +348,9 @@ async fn mair_1289_a_reset_invalidates_every_pending_link_of_the_account() {
         .secure_get(&format!("{email}/reset_link_current"))
         .await
         .unwrap();
-    assert!(left.is_none(), "the reset ends the current link");
+    assert_eq!(
+        left.as_deref(),
+        Some(current.as_str()),
+        "the spent link stays the current one, so the older ones stay refused"
+    );
 }

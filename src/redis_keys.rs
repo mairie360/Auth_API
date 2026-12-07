@@ -50,8 +50,9 @@ pub fn pending_reset_key(email: &str) -> String {
 }
 
 /// Key of the only reset link of an address that `POST /auth/reset_password` still accepts: the
-/// last one e-mailed, invitation or forgotten password. Issuing a link replaces it, a reset deletes
-/// it, so every older link of the account stops working (MAIR-1289).
+/// last one e-mailed, invitation or forgotten password. Issuing a link replaces it, so every older
+/// link of the account stops working (MAIR-1289); a reset spends that last one, and the key stays
+/// so the older links stay refused.
 #[must_use]
 pub fn current_reset_link_key(email: &str) -> String {
     format!(
@@ -62,6 +63,9 @@ pub fn current_reset_link_key(email: &str) -> String {
 
 /// Records `token` as the only reset link `email` may still use, replacing any older one.
 ///
+/// Kept for [`INVITATION_TTL_SECONDS`], the lifetime of the longest link, whatever the link: an
+/// older invitation must stay refused after a newer forgotten-password link has expired.
+///
 /// # Errors
 ///
 /// Returns a [`RedisError`] when Redis cannot be reached or refuses a command.
@@ -69,10 +73,13 @@ pub async fn set_current_reset_link(
     redis: &Redis,
     email: &str,
     token: &str,
-    ttl_seconds: u64,
 ) -> Result<(), RedisError> {
     redis
-        .set_ex(&current_reset_link_key(email), token, ttl_seconds.max(1))
+        .set_ex(
+            &current_reset_link_key(email),
+            token,
+            INVITATION_TTL_SECONDS,
+        )
         .await
 }
 

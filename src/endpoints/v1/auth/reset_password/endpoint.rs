@@ -138,7 +138,7 @@ async fn reset_pwd(
     smart_db: &SmartDatabase,
     redis: &Redis,
     spent_key: String,
-    link_keys: [&str; 3],
+    link_keys: [&str; 2],
     new_password: &str,
     user_id: u64,
 ) -> Result<Vec<Uuid>, ResetPasswordError> {
@@ -268,7 +268,7 @@ async fn reset_password_trigger(
         smart_db,
         redis,
         format!("{}/forgot_password_spent", view.token()),
-        [&reversed_key, &key, &current_key],
+        [&reversed_key, &key],
         view.new_password(),
         user_id,
     )
