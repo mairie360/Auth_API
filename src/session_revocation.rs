@@ -53,25 +53,17 @@ pub async fn publish_revoked_session(
     mark_session_revoked(redis, &session_id.to_string(), 0, ttl).await
 }
 
-/// Marks every session of `session_ids` as revoked for `JWT_TIMEOUT`.
+/// Marks every session of `session_ids` as revoked for `JWT_TIMEOUT`, through the lib's shared
+/// `publish_revoked_sessions` (MAIR-1292): each write is retried with a growing pause before it is
+/// logged as `[CRITICAL]`, the same way in every API.
 ///
 /// `JWT_TIMEOUT`, because their latest JWT may have been issued just now by a refresh.
 /// Failures are logged, not returned: this runs after
 /// the revocation is committed in Postgres, which this API itself enforces, so the request that
 /// triggered it still succeeds. Returns whether every key was written.
 pub async fn publish_revoked_sessions(redis: &Redis, session_ids: &[Uuid]) -> bool {
-    let ttl = max_jwt_lifetime();
-    let mut all_written = true;
-    for &session_id in session_ids {
-        if let Err(e) = publish_revoked_session(redis, session_id, ttl).await {
-            tracing::error!(
-                "[CRITICAL] Could not publish revoked session {session_id} to Redis: {e}. \
-                 Other APIs accept its JWTs until they expire."
-            );
-            all_written = false;
-        }
-    }
-    all_written
+    let ids: Vec<String> = session_ids.iter().map(Uuid::to_string).collect();
+    mairie360_api_lib::jwt_manager::publish_revoked_sessions(redis, &ids, max_jwt_lifetime()).await
 }
 
 /// Revokes every active session of `user_id` in Postgres and publishes them to the revocation
