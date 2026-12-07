@@ -10,18 +10,17 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   APIs-cicd:
-    uses: mairie360/CICD/.github/workflows/APIs_cicd.yml@v5.16.1
+    uses: mairie360/CICD/.github/workflows/APIs_cicd.yml@8eb6151f5ac29bcd0c5ec058617e80e5a741ecd0 # v5.16.1
     permissions:
       contents: write
       packages: write
       id-token: write
     with:
       package_name: auth-api
-      cicd_version: v5.16.1
+      cicd_version: "8eb6151f5ac29bcd0c5ec058617e80e5a741ecd0" # v5.16.1
     # Only the secrets the reusable workflow declares, never every secret of the caller.
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

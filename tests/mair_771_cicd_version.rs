@@ -50,7 +50,14 @@ fn cicd_versions(workflow: &str) -> Vec<String> {
                 .to_owned(),
             );
         } else if let Some(rest) = line.strip_prefix("cicd_version:") {
-            versions.push(rest.split('#').next().unwrap_or("").trim().to_owned());
+            // A SHA pin carries its release in the `# vX.Y.Z` comment, a tag pin is the value.
+            let (value, comment) = rest.split_once('#').unwrap_or((rest, ""));
+            let comment = comment.trim();
+            versions.push(if comment.starts_with('v') {
+                comment.to_owned()
+            } else {
+                value.trim().trim_matches('"').to_owned()
+            });
         }
     }
     versions
@@ -97,6 +104,10 @@ fn mair_771_version_parser_rejects_what_is_not_a_release() {
     assert_eq!(parse_version("v5.2"), None);
     assert_eq!(
         cicd_versions("    uses: mairie360/CICD/.github/workflows/x.yml@0123abc # v5.2.2\n      cicd_version: v5.2.2  # note"),
+        vec!["v5.2.2".to_owned(), "v5.2.2".to_owned()]
+    );
+    assert_eq!(
+        cicd_versions("    uses: mairie360/CICD/.github/workflows/x.yml@0123abc # v5.2.2\n      cicd_version: \"0123abc\" # v5.2.2"),
         vec!["v5.2.2".to_owned(), "v5.2.2".to_owned()]
     );
 }
