@@ -81,7 +81,7 @@ impl ResponseError for RefreshError {
 }
 
 /// Rotates the refresh token and issues a JWT for its session: returns `(jwt, new refresh token)`.
-async fn refresh_request(
+pub(crate) async fn refresh_request(
     view: RefreshRequestView,
     state: web::Data<AppState>,
     ip_address: std::net::IpAddr,

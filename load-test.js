@@ -279,6 +279,26 @@ const writeHandlers = {
     deleteUser(account.id);
   },
   // MAIR-692: logout from the refresh token alone, no JWT.
+  // MAIR-1287: the Login front hands the session over to another front with a one-time code.
+  'POST /api/v1/auth/session/handoff': ({ request }) => {
+    const account = activeAccount('handoff');
+    const session = login(account);
+    check(request({ body: { refresh_token: session.refresh } }), {
+      'session handoff 201': (r) => r.status === 201 && !!r.json('code'),
+    });
+    deleteUser(account.id);
+  },
+  'POST /api/v1/auth/session/exchange': ({ request }) => {
+    const account = activeAccount('exchange');
+    const session = login(account);
+    const code = fixture('POST', '/api/v1/auth/session/handoff', { refresh_token: session.refresh }, {
+      expected: [201],
+    }).json('code');
+    check(request({ body: { code } }), {
+      'session exchange 200': (r) => r.status === 200 && !!r.headers.Authorization && !!r.json('refresh_token'),
+    });
+    deleteUser(account.id);
+  },
   'POST /api/v1/auth/logout': ({ request }) => {
     const account = activeAccount('auth-logout');
     const session = login(account);

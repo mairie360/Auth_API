@@ -18,7 +18,7 @@ sibling repo `../API_lib`. When a type/function isn't defined in this repo, look
 
 | Here | Business API (`Core_API`, then the single API) |
 | --- | --- |
-| every `/api/v1/auth/*` route: `login`, `login/2fa`, `passkey`, `passkey/options`, `passkey/setup`, `passkey/setup/options`, `2fa/setup`, `2fa/confirm`, `forgot_password`, `reset_password`, `force_change_password`, `logout`, `confirm_email`, `jwks` | accounts, directory, roles, groups, resource access, search |
+| every `/api/v1/auth/*` route: `login`, `login/2fa`, `passkey`, `passkey/options`, `passkey/setup`, `passkey/setup/options`, `2fa/setup`, `2fa/confirm`, `forgot_password`, `reset_password`, `force_change_password`, `logout`, `confirm_email`, `jwks`, `session/handoff`, `session/exchange` | accounts, directory, roles, groups, resource access, search |
 | `POST /api/v1/sessions/refresh` (it signs a new JWT) | the other `/sessions/*` routes (list, history, logout by JWT, revoke, report) |
 | the two screens the Login front shows right after a sign-in, behind the session JWT: the passkey proposal (`POST /api/v1/user/me/passkeys/options/`, `POST /api/v1/user/me/passkeys/`, `PATCH /api/v1/user/me/passkeys/{id}/`) and the unusual-activity alert (`GET /api/v1/user/me/security-alert/`, `POST /api/v1/user/me/security-alert/{alertId}/acknowledge/`) | the other account security routes (`/user/me/2fa`, list and deletion of the passkeys, `/user/me/password`) and the administration security routes (policy, alerts, sessions and second factor of an agent). Core still serves its own copy of the five routes on the left |
 | the internal routes `/internal/v1/*` | |
@@ -365,6 +365,17 @@ covers the challenges, the refusals and the policy gate, and the `201` / `204` /
 `load-test.js` runs the non-read passkey handlers in the isolated `policy` scenario (passkeys are refused by default).
 
 ### Sessions / auth flow
+
+**Session handoff between fronts (MAIR-1287).** The session cookies are host-only (no `Domain`), so
+the cookies the Login front sets never reach the business front. `POST /auth/session/handoff
+{refresh_token}` rotates the refresh token exactly like the refresh (`refresh_request`, same reuse
+detection and `409`) and holds the new JWT + refresh token in Redis for a one-time code
+(`session_handoff/<sha256(code)>`, 60 s, only the hash is a key); the Login front redirects to the
+receiving front's handoff route with the code and clears its own cookies. `POST /auth/session/exchange
+{code}` spends the code once (`SET NX` on `session_handoff_spent/<sha256>`, like the e-mail change
+tokens) and answers the session like the refresh (JWT in `Authorization`, refresh token in the body).
+Both are public and spend `refresh_per_ip`. These two operations were added to
+`tests/fixtures/core_auth_contract.json` on purpose (Core never had them).
 
 Login (`endpoints/v1/auth/login/endpoint.rs`) always checks the password first (archived and
 passwordless accounts answer the same `401`, after the same argon2 work). On a user's first connection a
