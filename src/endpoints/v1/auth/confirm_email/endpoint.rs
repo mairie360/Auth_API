@@ -179,6 +179,7 @@ pub async fn confirm_email(
         limits
             .confirm_email_per_ip
             .hit(&ip_key(ip_address))
+            .await
             .map_err(|refused| ConfirmEmailError::TooManyRequests(refused.retry_after_seconds))?;
     }
     let token = body.into_inner().token().to_string();

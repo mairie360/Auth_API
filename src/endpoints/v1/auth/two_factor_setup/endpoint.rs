@@ -82,6 +82,7 @@ pub(crate) async fn open_setup(
         limits
             .login_2fa_per_ip
             .hit(&ip_key(ip_address))
+            .await
             .map_err(|refused| SetupLoginError::TooManyRequests(refused.retry_after_seconds))?;
     }
     let pending = two_factor::read_setup(state.get_redis(), token)
@@ -91,6 +92,7 @@ pub(crate) async fn open_setup(
         limits
             .login_2fa_per_user
             .hit(&user_key(pending.user_id))
+            .await
             .map_err(|refused| SetupLoginError::TooManyRequests(refused.retry_after_seconds))?;
     }
     Ok(pending)
@@ -286,6 +288,14 @@ pub async fn confirm_login_two_factor(
     )
     .await?;
     let redis = state.get_redis();
+    let attempt = match two_factor::claim_setup_attempt(redis, view.token(), &pending).await {
+        Ok(attempt) => attempt,
+        Err(two_factor::AttemptRefused::Burnt) => return Err(SetupLoginError::InvalidToken),
+        Err(two_factor::AttemptRefused::Unavailable(e)) => {
+            tracing::error!("Mandatory enrolment: could not count the attempt: {e}");
+            return Err(SetupLoginError::Internal);
+        }
+    };
     let backup_codes = match confirm_enrolment(&state, &secrets, pending.user_id, view.code()).await
     {
         Ok(codes) => codes,
@@ -294,7 +304,7 @@ pub async fn confirm_login_two_factor(
                 user_id = pending.user_id,
                 "Mandatory enrolment code refused"
             );
-            let burnt = two_factor::record_setup_failure(redis, view.token(), pending).await;
+            let burnt = two_factor::record_setup_failure(redis, view.token(), attempt).await;
             return Err(if burnt {
                 SetupLoginError::InvalidToken
             } else {

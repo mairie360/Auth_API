@@ -23,11 +23,12 @@ use mairie360_api_lib::security::AuthenticatedUser;
 use mairie360_api_lib::state::AppState;
 
 /// Budget of the caller, shared with the second-factor codes.
-fn spend_budget(limits: Option<&RateLimits>, user_id: u64) -> Result<(), PasskeyError> {
+async fn spend_budget(limits: Option<&RateLimits>, user_id: u64) -> Result<(), PasskeyError> {
     if let Some(limits) = limits {
         limits
             .second_factor_per_user
             .hit(&user_key(user_id))
+            .await
             .map_err(|refused| PasskeyError::TooManyRequests(refused.retry_after_seconds))?;
     }
     Ok(())
@@ -49,6 +50,7 @@ async fn reverify(
                 limits
                     .password_check_per_user
                     .hit(&user_key(user_id))
+                    .await
                     .map_err(|refused| {
                         PasskeyError::TooManyRequests(refused.retry_after_seconds)
                     })?;
@@ -195,7 +197,7 @@ pub async fn passkey_register_options(
     secrets: Option<web::Data<SecretCipher>>,
 ) -> Result<impl Responder, PasskeyError> {
     let limits = limits.as_ref().map(web::Data::get_ref);
-    spend_budget(limits, auth_user.id)?;
+    spend_budget(limits, auth_user.id).await?;
     let relying_party = ensure_available(&state, relying_party.as_ref()).await?;
     let proof = body.0.proof().ok_or(PasskeyError::ReverificationFailed)?;
     reverify(
@@ -298,7 +300,7 @@ pub async fn register_passkey(
     request: HttpRequest,
 ) -> Result<impl Responder, PasskeyError> {
     let view = payload.into_inner();
-    spend_budget(limits.as_ref().map(web::Data::get_ref), auth_user.id)?;
+    spend_budget(limits.as_ref().map(web::Data::get_ref), auth_user.id).await?;
     let relying_party = ensure_available(&state, relying_party.as_ref()).await?;
     let stored = finish_registration(
         &state,

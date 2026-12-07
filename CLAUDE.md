@@ -305,12 +305,15 @@ with an atomic `UPDATE … RETURNING`, backup codes stored as Argon2 hashes) and
 /auth/login/2fa` and the administrator reset `DELETE /admin/users/{userId}/2fa` (revokes the sessions, `AUDIT`
 log line). A password login on a protected account answers `202 {"status":"2fa_required","token"}` with **no
 session**; the token lives in Redis (`2fa_login/<token>`, 5 minutes, burnt after 5 wrong codes) and opens no
-route. `reset_password` goes through the same second step: owning the mailbox is not a second factor.
+route. Each attempt is claimed **before** the code is checked (`two_factor::claim_login_attempt` /
+`claim_setup_attempt`, MAIR-1290): one atomic counter `2fa_attempts/<token>` (`2fa_setup_attempts/<token>`) living
+as long as the token, so concurrent requests on one token never get more than five codes checked; `PendingLogin.failures`
+stays 0 (kept so a replica of the previous release can still read the token). `reset_password` goes through the same second step: owning the mailbox is not a second factor.
 Redis `secure_set_ex` only writes an absent key (`SET NX`); use `set_ex` to overwrite.
 
 Races of the second factor, each pinned by a `mair_805_*` test of `tests/endpoints/second_factor.rs`:
-the login token carries its absolute `expires_at` (a wrong code rewrites the counter with what is left of the TTL, it
-never renews it: the lib's `Redis` has no `KEEPTTL`), it is spent by one `SET NX` on `2fa_spent/<token>` (no
+the login token carries its absolute `expires_at` (the attempt counter only lives for what is left of it, the token is
+never rewritten), it is spent by one `SET NX` on `2fa_spent/<token>` (no
 `GETDEL` in the lib), the anti-replay step and the confirmation are written `WHERE secret_encrypted = <the secret that
 was checked>`, `issue_backup_codes` locks the account row first, and the second step writes the session in a transaction
 that holds `FOR SHARE` on the factor (`LockActiveTotpQueryView`): the administrator reset (`DELETE FROM user_totp`) waits
@@ -435,11 +438,15 @@ Security knobs, all optional:
 - `TRUSTED_PROXIES` (`client_ip.rs`): comma-separated addresses / CIDR ranges whose `X-Forwarded-For` /
   `Forwarded` is trusted; loopback + private ranges by default, empty string = trust none. Read client
   addresses with `client_ip::client_ip`, never `realip_remote_addr()`.
-- `RATE_LIMIT_ENABLED=false` (`rate_limit.rs`) turns off the in-memory per-replica budgets of login,
+- `RATE_LIMIT_ENABLED=false` (`rate_limit.rs`) turns off the budgets of login,
   forgot/reset/force_change_password, refresh and the current-password check of
   `PATCH /user/me/` (per user) (`429` + `Retry-After`). A new route that checks a password
   spends `password_check_per_user` before comparing the hash. Handlers take
-  `Option<web::Data<RateLimits>>`; tests that do not register it are not limited.
+  `Option<web::Data<RateLimits>>`; tests that do not register it are not limited. Since MAIR-1290
+  `main` builds them `with_redis`: each budget is a fixed window counted by one atomic `INCR`
+  (`Redis::incr_window`, key `rate_limit:<budget>:<sha256 of the address / e-mail / user>`), shared by every
+  replica; when Redis refuses, the hit is counted in the replica's memory instead (never unlimited). The
+  chart's Redis ACL needs `+incr +ttl` (`tests/common/acl_redis.rs` mirrors it).
 
 ### Database schema
 

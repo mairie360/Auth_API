@@ -246,6 +246,7 @@ pub async fn force_change_password(
         limits
             .password_token_per_ip
             .hit(&ip_key(client_ip(&request)))
+            .await
             .map_err(|refused| {
                 ForceChanhePasswordError::TooManyRequests(refused.retry_after_seconds)
             })?;
