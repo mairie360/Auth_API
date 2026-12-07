@@ -381,7 +381,10 @@ Both are public and spend `refresh_per_ip`. These two operations were added to
 `tests/fixtures/core_auth_contract.json` on purpose (Core never had them).
 
 Login (`endpoints/v1/auth/login/endpoint.rs`) always checks the password first (archived and
-passwordless accounts answer the same `401`, after the same argon2 work). On a user's first connection a
+passwordless accounts answer the same `401`, after the same argon2 work). Only an argon2id hash is ever
+compared (`is_password_valid`, MAIR-1291): a stored value that is not one (a legacy plaintext password) is
+refused like a wrong password after the same argon2 work, never compared nor migrated; Database clears those
+values and the account goes through the forgotten-password link. On a user's first connection a
 **correct** password returns `412 Precondition Failed` with a one-time token (stored in Redis) instead of
 logging in, forcing a password change via `force_change_password`. On success it issues a JWT
 (`session_jwt::generate_session_jwt`) plus an opaque refresh token: only its SHA-256 digest is stored in

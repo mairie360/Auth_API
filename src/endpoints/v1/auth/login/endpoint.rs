@@ -242,25 +242,6 @@ async fn generate_first_connection_token(
     Ok(token)
 }
 
-/// Rehashes a legacy plaintext password into an argon2id hash once its owner has proven they
-/// know it. A failure here (hashing or write) is logged and swallowed: the login itself already
-/// succeeded and must not fail because the opportunistic migration didn't.
-async fn migrate_plaintext_password(smart_db: &SmartDatabase, user_id: u64, plaintext: &str) {
-    let hashed = match passwords::hash(plaintext).await {
-        Ok(hashed) => hashed,
-        Err(e) => {
-            tracing::error!("Failed to hash password while migrating user {user_id}: {e}");
-            return;
-        }
-    };
-    if let Err(e) = smart_db
-        .execute(ChangePasswordQueryView::new(&hashed, user_id))
-        .await
-    {
-        tracing::error!("Failed to persist migrated password for user {user_id}: {e}");
-    }
-}
-
 /// Argon2id hash of a random value, verified against when the e-mail matches no account (or a
 /// passwordless one) so the answer takes as long as for a real account: the response time does
 /// not tell which addresses have an account.
@@ -278,21 +259,23 @@ async fn burn_password_verification(password: &str) {
     .await;
 }
 
-/// Checks `password` against the stored value, hashed or legacy plaintext.
+/// Checks `password` against the stored argon2id hash.
+///
+/// Any other stored value (a legacy plaintext password, a broken hash) is refused like a wrong
+/// password, after the same argon2 work, so neither the answer nor its time tells it apart: such an
+/// account goes through the forgotten-password link (MAIR-1291).
 pub(crate) async fn is_password_valid(user_id: i32, password: &str, stored_password: &str) -> bool {
-    // Accounts created before the password migration still hold a plaintext password: compare it
-    // directly (the caller then replaces it with a hash). Everything hashed already goes through
-    // `verify_password`, which only accepts a value `is_hashed` agrees is an argon2id PHC string.
-    if is_hashed(stored_password) {
-        passwords::verify(password, stored_password)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::error!("Failed to verify the password hash of user {user_id}: {e}");
-                false
-            })
-    } else {
-        password == stored_password.trim()
+    if !is_hashed(stored_password) {
+        tracing::warn!("Password refused: user {user_id} has no argon2id hash stored");
+        burn_password_verification(password).await;
+        return false;
     }
+    passwords::verify(password, stored_password)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!("Failed to verify the password hash of user {user_id}: {e}");
+            false
+        })
 }
 
 /// What a password alone leads to for an account (MAIR-805, MAIR-808).
@@ -411,15 +394,6 @@ async fn login_user(
             user.user_id()
         );
         return Err(LoginError::InvalidCredentials);
-    }
-
-    if !is_hashed(&stored_password) {
-        migrate_plaintext_password(
-            state.get_smart_db(),
-            id_from_sql(user.user_id()),
-            &login_view.password(),
-        )
-        .await;
     }
 
     if user.first_connect() {
