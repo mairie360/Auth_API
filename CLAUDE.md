@@ -170,9 +170,25 @@ End-to-end tests (staging gates and nightly rehearsal, need Docker + GHCR pull a
 
 ```bash
 ./integration_test.sh    # docker-compose-integration.yml: full stack + newman replaying tests/postman/collection.json
-./security_test.sh       # docker-compose-security.yml: full stack + ZAP scan of /api-docs/openapi.json
-./performance_test.sh    # docker-compose-performance.yml: full stack + k6 (load-test.js)
+./security_test.sh       # docker-compose-security.yml: full stack + ZAP scan of /api-docs/openapi.json, per module
+./performance_test.sh    # docker-compose-performance.yml: full stack + k6 (load-test.js), per module
 ```
+
+**Modules of the ZAP and k6 gates (MAIR-1406).** `tests/modules.json` gives every path of the
+contract to one module (longest path prefix wins): `login` (probes, JWKS, password sign-in and its
+lifecycle, logout, e-mail confirmation), `2fa` (`/auth/2fa/*`, `/auth/login/2fa`), `passkeys`
+(`/auth/passkey*`, `/user/me/passkeys/*`) and `sessions` (`/sessions/refresh`,
+`/user/me/security-alert/*`). Both scripts run the modules one after the other, each on a fresh stack
+(`down -v` before and after), and name the failed ones; `TEST_MODULES` (comma- or space-separated,
+empty or `all` = every module) picks some, `TEST_MODULES_DRY_RUN=1` prints the selection and stops.
+The ZAP container narrows the served spec to `ZAP_MODULE` (`tests/zap/scan_module.sh` +
+`module_spec.py`) and `load-test.js` narrows its spec, handlers and scenarios to `K6_MODULE`, so the
+coverage gates check only that module's operations. `scripts/test-modules.sh <zap|k6>` prints the
+list for the matrix of CICD's `promote-staging.yml`; it, `scripts/modules.sh` (the `TEST_MODULES`
+parser) and the two containers all read `tests/modules.json`. **A new route group = a prefix in
+`tests/modules.json`**: `tests/mair_1406_test_modules.rs` fails when a path belongs to no module, a
+module owns nothing or a prefix is stale. The `/internal/v1` routes are not in the served spec
+(`InternalDoc`), so no ZAP or k6 module covers them; newman does.
 
 The service under test in these stacks is `image: ${IMAGE_REF}` (no `build:` block). CI sets
 `IMAGE_REF` to the published `ghcr.io/mairie360/auth-api:dev-<sha>` image; when it is empty the

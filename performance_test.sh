@@ -1,11 +1,28 @@
 #!/usr/bin/env bash
 
-# Runs the k6 load test (docker-compose-performance.yml) against the API. The exit code of the
-# `k6-perf-test` service is the exit code of this script: a crossed threshold fails CI.
+# Runs the k6 load test (docker-compose-performance.yml) against the API, one module after the
+# other. A module fails when its `k6-perf-test` service exits non-zero (a crossed threshold, or an
+# operation of the module without its handler); the script exits non-zero when one module failed
+# and names the failed modules.
 #
 # The API under test is the image named by IMAGE_REF. CI sets it to the published
 # ghcr.io/mairie360/auth-api:dev-<sha> image (the one promoted to staging and prod); when it is
 # empty (local usage) the image is built from development.Dockerfile as auth-api:local.
+
+# Modules of the load test (MAIR-1406, tests/modules.json through scripts/modules.sh): each runs on a
+# fresh stack with its own seed, and the k6 OpenAPI coverage gate checks the operations of that
+# module only. TEST_MODULES (comma- or space-separated names, `all` or empty for every module) picks
+# the ones to run: the staging promotion runs one module per matrix job. Chosen first, so that an
+# unknown name fails before anything is built or started. TEST_MODULES_DRY_RUN=1 prints the
+# selection and stops there (tests/mair_1406_test_modules.rs).
+# shellcheck source=scripts/modules.sh
+source "$(dirname "$0")/scripts/modules.sh" || exit 1
+MODULES="$(select_modules "${TEST_MODULES:-}")" || exit 1
+if [ "${TEST_MODULES_DRY_RUN:-}" = "1" ]; then
+    # shellcheck disable=SC2086 # one word per module name ([a-z0-9-]+, checked by select_modules)
+    printf 'would run module: %s\n' $MODULES
+    exit 0
+fi
 
 COMPOSE_FILE="docker-compose-performance.yml"
 SERVICE_NAME="k6-perf-test"
@@ -43,27 +60,42 @@ CPUSET_FILE="$(mktemp --suffix=.yml)"
 trap 'rm -f "$CPUSET_FILE"' EXIT
 {
     echo "services:"
+    # The list of services is the same for every module (K6_MODULE only reaches the k6 container).
     for service in $(docker compose -f "$COMPOSE_FILE" config --services); do
         printf '  %s:\n    cpuset: "0-%d"\n' "$service" "$((CPUS - 1))"
     done
 } > "$CPUSET_FILE"
 echo "==> Stack pinned to $CPUS CPUs (PERF_CPUS=$PERF_CPUS)"
 
-echo "==> [1/4] Starting the stack and the k6 load test..."
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" up -d
+EXIT_CODE=0
+FAILED=""
+for K6_MODULE in $MODULES; do
+    export K6_MODULE
+    echo "==> [$K6_MODULE 1/4] Starting the stack and the k6 load test of module $K6_MODULE..."
+    # Fresh database on every run: a volume left by a previous run would hand the stack its rows
+    # (accounts another module created or archived) instead of the seed under test.
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans > /dev/null 2>&1
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" up -d
 
-echo "==> [2/4] Waiting for the k6 load test to finish..."
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" wait "$SERVICE_NAME"
-EXIT_CODE=$?
+    echo "==> [$K6_MODULE 2/4] Waiting for the k6 load test to finish..."
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" wait "$SERVICE_NAME"
+    MODULE_EXIT=$?
 
-echo "==> [3/4] Report (logs)..."
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" logs "$SERVICE_NAME"
+    echo "==> [$K6_MODULE 3/4] Report (logs)..."
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" logs "$SERVICE_NAME"
 
-echo "==> [4/4] Cleaning up the containers..."
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v
+    echo "==> [$K6_MODULE 4/4] Cleaning up the containers..."
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans
+
+    echo "==> Module $K6_MODULE: exit code $MODULE_EXIT"
+    if [ "$MODULE_EXIT" -ne 0 ]; then
+        EXIT_CODE=$MODULE_EXIT
+        FAILED="$FAILED $K6_MODULE"
+    fi
+done
 
 echo "----------------------------------------"
-echo "Final exit code: $EXIT_CODE"
+echo "Final exit code: $EXIT_CODE${FAILED:+ (failed modules:$FAILED)}"
 echo "----------------------------------------"
 
 exit $EXIT_CODE
