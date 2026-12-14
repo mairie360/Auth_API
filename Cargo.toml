@@ -19,8 +19,6 @@ data-encoding = "2.9"
 futures-util = "0.3"
 # HMAC-SHA1 of RFC 6238 (every authenticator application speaks SHA-1).
 hmac = "0.13"
-# Trusted reverse proxies of `client_ip` (CIDR ranges).
-ipnet = "2.12"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 # Only `lettre::Address`, to validate e-mail addresses (the e-mails themselves go through Resend).
 lettre = { version = "0.11", default-features = false }
@@ -76,3 +74,9 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
+
+# TEMPORARY (MAIR-1245): replace by the released version once API_lib is published. The shared
+# skeleton (headers, db_failure, client_ip, passwords, INT8 ids, PingQueryView) is on this branch of
+# API_lib; drop this section and require the released 7.x that carries it.
+[patch.crates-io]
+mairie360_api_lib = { git = "https://github.com/mairie360/API_lib", branch = "claude/awesome-bell-g6nd9g" }

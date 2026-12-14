@@ -434,7 +434,6 @@ dependencies = [
  "data-encoding",
  "futures-util",
  "hmac",
- "ipnet",
  "jsonwebtoken",
  "lettre",
  "mairie360_api_lib",
@@ -2689,8 +2688,7 @@ dependencies = [
 [[package]]
 name = "mairie360_api_lib"
 version = "7.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a387de6b15019f324614d231f5b60367d790e011dd2d79c01eefabf0a03b4aa4"
+source = "git+https://github.com/mairie360/API_lib?branch=claude%2Fawesome-bell-g6nd9g#fa071bb6ee7591fbe7f209602ef204667b2d990c"
 dependencies = [
  "actix-web",
  "anyhow",
@@ -2701,6 +2699,7 @@ dependencies = [
  "deadpool-redis",
  "futures-util",
  "governor",
+ "ipnet",
  "jsonwebtoken",
  "libc",
  "opentelemetry",
@@ -4835,7 +4834,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
