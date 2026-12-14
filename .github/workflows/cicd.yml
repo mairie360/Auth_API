@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   APIs-cicd:
-    uses: mairie360/CICD/.github/workflows/APIs_cicd.yml@mair-1413-rust-ci-cache-and-split # v5.18.0 (MAIR-1413 measurement: tests/mair_771 reads this comment)
+    uses: mairie360/CICD/.github/workflows/APIs_cicd.yml@mair-1413-rust-ci-cache-and-split # v5.18.0
     permissions:
       contents: write
       packages: write
