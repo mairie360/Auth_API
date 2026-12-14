@@ -54,11 +54,11 @@ jobs:
       contents: read
       packages: write
       actions: read
-    uses: mairie360/CICD/.github/workflows/promote-staging.yml@v5.16.1
+    uses: mairie360/CICD/.github/workflows/promote-staging.yml@v5.17.0
     with:
       stack: apis
       package_name: auth-api
-      cicd_version: v5.16.1
+      cicd_version: v5.17.0
       sha: ${{ needs.check.outputs.sha }}
       dry_run: true
     secrets:
@@ -70,11 +70,11 @@ jobs:
       contents: write
       packages: write
       actions: read
-    uses: mairie360/CICD/.github/workflows/promote-prod.yml@v5.16.1
+    uses: mairie360/CICD/.github/workflows/promote-prod.yml@v5.17.0
     with:
       stack: apis
       package_name: auth-api
-      cicd_version: v5.16.1
+      cicd_version: v5.17.0
       sha: ${{ needs.check.outputs.sha }}
       dry_run: true
     secrets:
