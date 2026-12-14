@@ -47,6 +47,13 @@ INSERT INTO services (id, name)
 VALUES (3, 'Voirie')
 ON CONFLICT DO NOTHING;
 
+-- Passkeys allowed (MAIR-1391): the database creates the two-factor policy with passkeys refused
+-- (MAIR-810), so POST /api/v1/user/me/passkeys/options/ could only answer 403 and the OpenAPI
+-- coverage gate of the ZAP stack failed on it. Allowed here, the scan reaches the handler (200 with
+-- the challenge). The newman collection does not load this file: it sets the policy itself and still
+-- checks the 403 while passkeys are refused.
+UPDATE two_factor_policy SET passkey_allowed = TRUE WHERE id = 1;
+
 -- Explicit ids do not advance the SERIAL sequence: move it past the fixtures so the users
 -- created during the scan (POST /api/v1/admin/users) do not collide with them.
 SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST((SELECT MAX(id) FROM users), 1));
