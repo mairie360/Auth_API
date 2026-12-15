@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   gdpr:
-    uses: mairie360/CICD/.github/workflows/gdpr-pr-cicd.yml@v5.18.1
+    uses: mairie360/CICD/.github/workflows/gdpr-pr-cicd.yml@a46b68fd0137fca1c430ca74a6eda8c457072179 # v5.18.1
     with:
-      cicd_version: v5.18.1
+      cicd_version: "a46b68fd0137fca1c430ca74a6eda8c457072179" # v5.18.1
     # Only the secrets of the (optional, never blocking) AI review, not every secret of the repo.
     secrets:
       ANTHROPIC_REVIEW_API_KEY: ${{ secrets.ANTHROPIC_REVIEW_API_KEY }}

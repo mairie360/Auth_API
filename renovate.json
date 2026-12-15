@@ -21,11 +21,13 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Keep the cicd_version inputs and the actions/ checkout of the nightly gates on the mairie360/CICD commit and tag of the reusable workflow refs (bumped by the github-actions manager, MAIR-1304)",
       "fileMatch": [
-        "^\\.github/workflows/(cicd|promote-staging|promote-prod|nightly-gates)\\.yml$"
+        "^\\.github/workflows/(cicd|promote-staging|promote-prod|nightly-gates|auto-approve|gdpr-pr)\\.yml$"
       ],
       "matchStrings": [
-        "cicd_version:\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+        "cicd_version:\\s*\"(?<currentDigest>[a-f0-9]{40})\"\\s*#\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)",
+        "repository: mairie360/CICD\\n\\s*ref:\\s*(?<currentDigest>[a-f0-9]{40})\\s*#\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
       "depNameTemplate": "mairie360/CICD",
       "datasourceTemplate": "github-tags"
