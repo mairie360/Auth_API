@@ -11885,7 +11885,11 @@
                 "exec": [
                   "// Under /api the JWT guard answers before any route is looked up: the service secret opens nothing there.",
                   "pm.test('Status is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('Nothing is hashed', () => pm.expect(pm.response.text()).to.not.include('argon2'));"
+                  "pm.test('Nothing is hashed', () => pm.expect(pm.response.text()).to.not.include('argon2'));",
+                  "// `pm.variables` keeps its values for the rest of the run: the opt-out set by the pre-request",
+                  "// would leave every later request out of the contract check and the coverage (the collection-level",
+                  "// test, which reads it, runs before this one).",
+                  "pm.variables.set('openapi_contract', '');"
                 ]
               }
             }
