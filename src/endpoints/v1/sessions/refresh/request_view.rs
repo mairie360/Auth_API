@@ -25,6 +25,14 @@ pub struct RefreshRequestView {
 }
 
 impl RefreshRequestView {
+    /// The same request built by another route that rotates a refresh token (the session handoff).
+    pub(crate) const fn from_parts(refresh_token: String, device_info: Option<String>) -> Self {
+        Self {
+            refresh_token,
+            device_info,
+        }
+    }
+
     pub fn refresh_token(&self) -> String {
         self.refresh_token.clone()
     }
