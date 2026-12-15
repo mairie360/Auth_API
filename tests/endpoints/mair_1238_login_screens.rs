@@ -118,11 +118,16 @@ async fn env() -> Env {
 
 async fn create_account(raw: &PgPool) -> (i32, String) {
     let email = format!("screens.{}@example.com", Uuid::new_v4());
+    // Each test has a database of its own, so the sequence hands every test the same ids, while
+    // Redis is shared and keys the passkey ceremonies by user id: a random id keeps the ceremony
+    // of one test out of the way of another running at the same time.
+    let id = i32::try_from(Uuid::new_v4().as_u128() % 1_000_000_000).unwrap() + 1_000_000_000;
     let id: i32 = sqlx::query(
-        "INSERT INTO users (first_name, last_name, email, password, phone_number, status, \
+        "INSERT INTO users (id, first_name, last_name, email, password, phone_number, status, \
          first_connect, is_archived) \
-         VALUES ('Login', 'Screens', $1, $2, '0612345678', 'active', false, false) RETURNING id",
+         VALUES ($1, 'Login', 'Screens', $2, $3, '0612345678', 'active', false, false) RETURNING id",
     )
+    .bind(id)
     .bind(&email)
     .bind(hash_password(PASSWORD).unwrap())
     .fetch_one(raw)

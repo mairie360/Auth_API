@@ -73,6 +73,10 @@ embedding the code:
   answers the argon2id hash to store (`400` naming the rule otherwise);
 - `POST /internal/v1/passwords/verify {user_id, password}` answers `{valid}` (`false` for an account
   without a password, `404` for an unknown or archived account); the caller keeps its own rate limit;
+- `POST /internal/v1/passwords/reused {user_id, password}` answers `{reused}`: whether the
+  password is the current one or one of the five previous ones (`password_history`, MAIR-1416);
+  the business API refuses its voluntary change with the same `409 password_reused` (`404` for an
+  unknown or archived account);
 - `POST /internal/v1/invitations {user_id}` e-mails the invitation of the account (`204`, `404`
   unknown or archived, `502` when the e-mail is refused: no token is left behind, call again).
 
@@ -219,6 +223,19 @@ every container for them. The PR checklist (`.github/workflows/gdpr-pr.yml`) nee
 data" section of the PR description answered.
 
 ## Architecture
+
+### Skeleton served by the lib (MAIR-1245)
+
+The template code this API shared with the business API now lives in `mairie360_api_lib`, and the
+modules below are thin re-exports kept so that call sites and tests do not change:
+`endpoints::headers::default_headers` (lib `headers`), `endpoints::db_error::{classify, log,
+DbFailure}` (lib `database::db_failure`), `database::ids` (lib `db_interface::id_*`),
+`passwords::{hash, verify}` (lib `password::{hash_password_async, verify_password_async}`),
+`client_ip` (lib `security::client_ip`), `database::pg_url::build_pg_url`,
+`endpoints::ready::PingQueryView` and the generic part of `endpoints::validation` (error, trait,
+extractors, label / description / opaque / length / control checks). A change to one of them goes
+to API_lib; only this API's own rules (e-mail, phone, password policy) stay in
+`endpoints::validation`.
 
 ### Two parallel trees: `database/` and `endpoints/v1/`
 
@@ -432,6 +449,14 @@ like an unknown one. A reset spends that link and leaves the key, so every older
 Argon2: hash and verify passwords through `crate::passwords::{hash, verify}`, which run on actix's
 blocking pool (`web::block`), never by calling `mairie360_api_lib::password::{hash_password, verify_password}` from a
 handler: inline, each hash blocks the worker thread and every request queued on it.
+
+Recent passwords (MAIR-1416, `password_reuse.rs`): `force_change_password` and `reset_password`
+compare the new password with the current one and the five previous hashes of
+`password_history` (Database: filled and trimmed by a trigger on `users.password`, `auth_api` only
+reads it) inside the transaction that writes it, after the identity check locked the row. A match
+answers `409 text/plain` `password_reused: this password was used recently, choose a new one.`
+and rolls back before the one-time token or the reset link is spent. A history that cannot be read
+is a `500`, never "not reused".
 
 Security knobs, all optional:
 
