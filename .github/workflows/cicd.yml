@@ -14,14 +14,14 @@ permissions:
 
 jobs:
   APIs-cicd:
-    uses: mairie360/CICD/.github/workflows/APIs_cicd.yml@v5.18.0
+    uses: mairie360/CICD/.github/workflows/APIs_cicd.yml@v5.18.1
     permissions:
       contents: write
       packages: write
       id-token: write
     with:
       package_name: auth-api
-      cicd_version: v5.18.0
+      cicd_version: v5.18.1
       # Integration, ZAP and k6 gates on every push to main.
       main_gates: true
     # Only the secrets the reusable workflow declares, never every secret of the caller.
