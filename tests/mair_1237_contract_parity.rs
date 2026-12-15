@@ -168,7 +168,12 @@ fn mair_1237_the_internal_routes_are_left_out_of_the_published_contract() {
     let paths = internal["paths"].as_object().unwrap();
     assert_eq!(
         paths.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["/invitations", "/passwords/hash", "/passwords/verify"]
+        [
+            "/invitations",
+            "/passwords/hash",
+            "/passwords/reused",
+            "/passwords/verify"
+        ]
     );
     for (path, methods) in paths {
         let responses = methods["post"]["responses"].as_object().unwrap();
