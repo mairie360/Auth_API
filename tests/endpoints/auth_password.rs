@@ -2,7 +2,7 @@ use crate::common::core_db_url;
 use crate::common::get_raw_pool;
 use actix_web::{http::StatusCode, test, web, App};
 use auth_api::endpoints::{config, public_config};
-use mairie360_api_lib::{password::is_hashed, security::JwtMiddleware, state::AppState};
+use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
 use serde_json::json;
 use sqlx::Row;
 
@@ -74,8 +74,10 @@ async fn create_legacy_plaintext_user(
     transaction.commit().await.unwrap();
 }
 
+/// MAIR-1291: the right plaintext password of a legacy account no longer opens a session, and the
+/// stored value is left alone (the account goes through the forgotten-password link).
 #[tokio::test]
-async fn login_migrates_legacy_plaintext_password_to_a_hash() {
+async fn mair_1291_login_refuses_the_right_legacy_plaintext_password() {
     std::sync::LazyLock::force(&INIT);
     let host = crate::common::own_db_url().await;
     let state =
@@ -95,15 +97,14 @@ async fn login_migrates_legacy_plaintext_password_to_a_hash() {
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
     let stored_password = fetch_stored_password(&raw_pool, &email).await;
-    assert_ne!(stored_password, "legacy_plaintext_pw");
-    assert!(is_hashed(&stored_password));
+    assert_eq!(stored_password, "legacy_plaintext_pw", "no migration");
 }
 
 #[tokio::test]
-async fn login_rejects_wrong_password_for_legacy_plaintext_account_without_migrating() {
+async fn login_rejects_wrong_password_for_legacy_plaintext_account() {
     std::sync::LazyLock::force(&INIT);
     let host = crate::common::own_db_url().await;
     let state =
@@ -125,51 +126,8 @@ async fn login_rejects_wrong_password_for_legacy_plaintext_account_without_migra
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
-    // Rejected credentials must never trigger the opportunistic migration.
     let stored_password = fetch_stored_password(&raw_pool, &email).await;
     assert_eq!(stored_password, "legacy_plaintext_pw");
-}
-
-#[tokio::test]
-async fn login_works_after_a_hashed_login_migration() {
-    std::sync::LazyLock::force(&INIT);
-    let host = crate::common::own_db_url().await;
-    let state =
-        web::Data::new(AppState::new(crate::common::redis_url().await, core_db_url().await).await);
-    let app = init_app!(state);
-    let raw_pool = get_raw_pool(host.clone()).await;
-
-    let email = format!("legacy_twice_{}@example.com", uuid::Uuid::new_v4());
-    create_legacy_plaintext_user(&raw_pool, &email, "legacy_plaintext_pw").await;
-
-    // First login: plaintext comparison, then migration to a hash.
-    let first_req = test::TestRequest::post()
-        .uri("/api/v1/auth/login")
-        .set_json(json!({
-            "email": email,
-            "password": "legacy_plaintext_pw",
-            "device_info": "test suite",
-        }))
-        .to_request();
-    assert_eq!(
-        test::call_service(&app, first_req).await.status(),
-        StatusCode::OK
-    );
-
-    // Second login: the stored value is now a hash, so this exercises `verify_password` instead
-    // of the plaintext fallback.
-    let second_req = test::TestRequest::post()
-        .uri("/api/v1/auth/login")
-        .set_json(json!({
-            "email": email,
-            "password": "legacy_plaintext_pw",
-            "device_info": "test suite",
-        }))
-        .to_request();
-    assert_eq!(
-        test::call_service(&app, second_req).await.status(),
-        StatusCode::OK
-    );
 }
 
 /// MAIR-694: the password login matches the address whatever its case and surrounding spaces,
