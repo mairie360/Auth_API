@@ -1,5 +1,6 @@
 pub mod active_user_id;
 pub mod change_password;
+pub mod first_connection_pending;
 pub mod invitation_recipient;
 pub mod login;
 pub mod recent_passwords;
