@@ -44,34 +44,49 @@ fn is_release_comment(comment: &str) -> bool {
             .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Every pin of mairie360/CICD found in a workflow, as (value, comment) pairs.
+/// `rest` of a pin line as (value, `# comment`), quotes of the value dropped.
+fn split_pin(rest: &str) -> (String, String) {
+    let (value, comment) = rest.split_once(" #").map_or((rest, ""), |(v, c)| (v, c));
+    (
+        value.trim().trim_matches('"').to_owned(),
+        format!("#{comment}"),
+    )
+}
+
+/// Every pin of mairie360/CICD found in a workflow, as (value, comment) pairs. A checkout step is
+/// read whole before its `ref` is taken, so the order of `repository` and `ref` does not matter.
 fn cicd_pins(text: &str) -> Vec<(String, String)> {
+    /// The `ref` of the step that ends, when that step checks out mairie360/CICD.
+    fn end_step(
+        repository: &mut Option<String>,
+        reference: &mut Option<(String, String)>,
+    ) -> Option<(String, String)> {
+        let pin = reference.take();
+        (repository.take().as_deref() == Some("mairie360/CICD"))
+            .then_some(pin)
+            .flatten()
+    }
     let mut pins = Vec::new();
-    let mut checkout_of_cicd = false;
+    let mut step_repository: Option<String> = None;
+    let mut step_ref: Option<(String, String)> = None;
     for line in text.lines().map(str::trim) {
-        let split = |rest: &str| {
-            let (value, comment) = rest.split_once(" #").map_or((rest, ""), |(v, c)| (v, c));
-            (
-                value.trim().trim_matches('"').to_owned(),
-                format!("#{comment}"),
-            )
+        let body = if let Some(rest) = line.strip_prefix("- ") {
+            pins.extend(end_step(&mut step_repository, &mut step_ref));
+            rest.trim()
+        } else {
+            line
         };
-        if let Some(rest) = line
-            .strip_prefix("uses: mairie360/CICD/")
-            .or_else(|| line.strip_prefix("- uses: mairie360/CICD/"))
-        {
-            pins.push(split(rest.split_once('@').map_or("", |(_, r)| r)));
-        } else if let Some(rest) = line.strip_prefix("cicd_version:") {
-            pins.push(split(rest));
-        } else if line == "repository: mairie360/CICD" {
-            checkout_of_cicd = true;
-        } else if let Some(rest) = line.strip_prefix("ref:").filter(|_| checkout_of_cicd) {
-            pins.push(split(rest));
-            checkout_of_cicd = false;
-        } else if line.starts_with("- ") {
-            checkout_of_cicd = false;
+        if let Some(rest) = body.strip_prefix("uses: mairie360/CICD/") {
+            pins.push(split_pin(rest.split_once('@').map_or("", |(_, r)| r)));
+        } else if let Some(rest) = body.strip_prefix("cicd_version:") {
+            pins.push(split_pin(rest));
+        } else if let Some(rest) = body.strip_prefix("repository:") {
+            step_repository = Some(rest.trim().trim_matches('"').to_owned());
+        } else if let Some(rest) = body.strip_prefix("ref:") {
+            step_ref = Some(split_pin(rest));
         }
     }
+    pins.extend(end_step(&mut step_repository, &mut step_ref));
     pins
 }
 
@@ -110,4 +125,14 @@ fn mair_1304_pin_reader_refuses_tags_and_bare_shas() {
         "      - uses: actions/checkout@x # v7\n        with:\n          repository: mairie360/CICD\n          ref: {sha} # v5.16.1\n"
     ));
     assert_eq!(pins, vec![(sha.to_owned(), "# v5.16.1".to_owned())]);
+    // `ref` before `repository`: the mutable tag is still found.
+    let pins = cicd_pins(
+        "      - uses: actions/checkout@x # v7\n        with:\n          ref: v5.11.0\n          repository: mairie360/CICD\n      - run: true\n",
+    );
+    assert_eq!(pins, vec![("v5.11.0".to_owned(), "#".to_owned())]);
+    // The ref of a checkout of another repository is not a CICD pin.
+    let pins = cicd_pins(
+        "      - uses: actions/checkout@x # v7\n        with:\n          repository: mairie360/Database\n          ref: main\n",
+    );
+    assert!(pins.is_empty(), "{pins:?}");
 }
