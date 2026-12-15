@@ -278,6 +278,8 @@ pub async fn issue_backup_codes(
 pub struct PendingLogin {
     pub user_id: u64,
     pub device_info: String,
+    /// Always 0: the attempts are counted apart, atomically (`attempts_key`, MAIR-1290). Kept in
+    /// the stored value so a replica of the previous release can still read a token.
     pub failures: u32,
     /// Unix second the token stops being valid. Stored next to the counter because rewriting the
     /// counter must not give the token a new lifetime: Redis only knows the TTL of the write.
@@ -297,6 +299,14 @@ impl PendingKind {
         match self {
             Self::Login => format!("2fa_login/{token}"),
             Self::Setup => format!("2fa_setup/{token}"),
+        }
+    }
+
+    /// Attempts at the code of the token, counted atomically (MAIR-1290).
+    fn attempts_key(self, token: &str) -> String {
+        match self {
+            Self::Login => format!("2fa_attempts/{token}"),
+            Self::Setup => format!("2fa_setup_attempts/{token}"),
         }
     }
 
@@ -336,23 +346,49 @@ async fn read(redis: &Redis, kind: PendingKind, token: &str) -> Option<PendingLo
     (second_factor::now_unix() < pending.expires_at).then_some(pending)
 }
 
-/// Counts a wrong code. The token keeps its original expiry: the write only lasts for what is
-/// left of it.
-async fn record_failure(
+/// Why an attempt at the code of a token was refused before any check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttemptRefused {
+    /// The token already had its [`MAX_LOGIN_FAILURES`] attempts (or expired): it is burnt.
+    Burnt,
+    /// Redis could not count the attempt: no code is checked without it.
+    Unavailable(String),
+}
+
+/// Claims one attempt at the code of `token`, before the code is checked, and returns its number.
+///
+/// The attempts are counted by one atomic `INCR` (`Redis::incr_window`) shared by every request and
+/// every replica, living as long as the token: requests sent at once each get a distinct number, so
+/// a token never has more than [`MAX_LOGIN_FAILURES`] codes checked, whatever the concurrency
+/// (MAIR-1290). The attempt past the last one burns the token.
+async fn claim_attempt(
     redis: &Redis,
     kind: PendingKind,
     token: &str,
-    mut pending: PendingLogin,
-) -> bool {
-    pending.failures += 1;
+    pending: &PendingLogin,
+) -> Result<u64, AttemptRefused> {
     let remaining = pending.expires_at.saturating_sub(second_factor::now_unix());
-    if pending.failures >= MAX_LOGIN_FAILURES || remaining == 0 {
+    if remaining == 0 {
+        let _ = redis.secure_delete(&kind.key(token)).await;
+        return Err(AttemptRefused::Burnt);
+    }
+    let window = redis
+        .incr_window(&kind.attempts_key(token), remaining)
+        .await
+        .map_err(|e| AttemptRefused::Unavailable(e.to_string()))?;
+    if window.count > u64::from(MAX_LOGIN_FAILURES) {
+        let _ = redis.secure_delete(&kind.key(token)).await;
+        return Err(AttemptRefused::Burnt);
+    }
+    Ok(window.count)
+}
+
+/// Records that attempt number `attempt` was wrong; burns the token when it was the last one.
+/// Returns whether it is burnt.
+async fn record_failure(redis: &Redis, kind: PendingKind, token: &str, attempt: u64) -> bool {
+    if attempt >= u64::from(MAX_LOGIN_FAILURES) {
         let _ = redis.secure_delete(&kind.key(token)).await;
         return true;
-    }
-    if let Ok(value) = serde_json::to_string(&pending) {
-        // `set_ex` overwrites: `secure_set_ex` only writes an absent key (`SET … NX`).
-        let _ = redis.set_ex(&kind.key(token), value, remaining).await;
     }
     false
 }
@@ -383,9 +419,23 @@ pub async fn read_login(redis: &Redis, token: &str) -> Option<PendingLogin> {
     read(redis, PendingKind::Login, token).await
 }
 
-/// Counts a wrong code; burns the token at [`MAX_LOGIN_FAILURES`]. Returns whether it is burnt.
-pub async fn record_login_failure(redis: &Redis, token: &str, pending: PendingLogin) -> bool {
-    record_failure(redis, PendingKind::Login, token, pending).await
+/// Claims one attempt at the code of a login token, before the code is checked.
+///
+/// # Errors
+///
+/// [`AttemptRefused`] when the token has no attempt left or Redis cannot count it.
+pub async fn claim_login_attempt(
+    redis: &Redis,
+    token: &str,
+    pending: &PendingLogin,
+) -> Result<u64, AttemptRefused> {
+    claim_attempt(redis, PendingKind::Login, token, pending).await
+}
+
+/// Records that the claimed attempt was a wrong code; burns the token after
+/// [`MAX_LOGIN_FAILURES`]. Returns whether it is burnt.
+pub async fn record_login_failure(redis: &Redis, token: &str, attempt: u64) -> bool {
+    record_failure(redis, PendingKind::Login, token, attempt).await
 }
 
 /// Spends the login token: `Ok(true)` for the one request that wins.
@@ -415,9 +465,23 @@ pub async fn read_setup(redis: &Redis, token: &str) -> Option<PendingLogin> {
     read(redis, PendingKind::Setup, token).await
 }
 
-/// Counts a wrong code of the enrolment; burns the token at [`MAX_LOGIN_FAILURES`].
-pub async fn record_setup_failure(redis: &Redis, token: &str, pending: PendingLogin) -> bool {
-    record_failure(redis, PendingKind::Setup, token, pending).await
+/// Claims one attempt at the enrolment token (a code or a passkey answer), before it is checked.
+///
+/// # Errors
+///
+/// [`AttemptRefused`] when the token has no attempt left or Redis cannot count it.
+pub async fn claim_setup_attempt(
+    redis: &Redis,
+    token: &str,
+    pending: &PendingLogin,
+) -> Result<u64, AttemptRefused> {
+    claim_attempt(redis, PendingKind::Setup, token, pending).await
+}
+
+/// Records that the claimed enrolment attempt was wrong; burns the token after
+/// [`MAX_LOGIN_FAILURES`].
+pub async fn record_setup_failure(redis: &Redis, token: &str, attempt: u64) -> bool {
+    record_failure(redis, PendingKind::Setup, token, attempt).await
 }
 
 /// Spends the enrolment token: `Ok(false)` when it was already spent.

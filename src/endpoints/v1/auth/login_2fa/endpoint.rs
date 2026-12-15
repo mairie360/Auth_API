@@ -144,6 +144,7 @@ pub async fn login_two_factor(
         limits
             .login_2fa_per_ip
             .hit(&ip_key(ip_address))
+            .await
             .map_err(|refused| LoginTwoFactorError::TooManyRequests(refused.retry_after_seconds))?;
     }
     let secrets = secrets.ok_or(LoginTwoFactorError::Unavailable)?;
@@ -155,8 +156,20 @@ pub async fn login_two_factor(
         limits
             .login_2fa_per_user
             .hit(&user_key(pending.user_id))
+            .await
             .map_err(|refused| LoginTwoFactorError::TooManyRequests(refused.retry_after_seconds))?;
     }
+
+    // Counted before the code is checked, atomically: concurrent requests cannot try more codes
+    // than the token allows (MAIR-1290).
+    let attempt = match two_factor::claim_login_attempt(redis, view.token(), &pending).await {
+        Ok(attempt) => attempt,
+        Err(two_factor::AttemptRefused::Burnt) => return Err(LoginTwoFactorError::InvalidToken),
+        Err(two_factor::AttemptRefused::Unavailable(e)) => {
+            tracing::error!("Second step: could not count the attempt: {e}");
+            return Err(LoginTwoFactorError::Internal);
+        }
+    };
 
     // The modes the administrator accepts now, not the ones of the day the password was typed.
     let policy = two_factor::load_policy(state.get_smart_db())
@@ -177,7 +190,7 @@ pub async fn login_two_factor(
         Ok(()) => {}
         Err(error @ (VerifyError::InvalidCode | VerifyError::SpentBackupCode)) => {
             tracing::warn!(user_id = pending.user_id, "Login second factor refused");
-            let burnt = two_factor::record_login_failure(redis, view.token(), pending).await;
+            let burnt = two_factor::record_login_failure(redis, view.token(), attempt).await;
             return Err(if burnt {
                 LoginTwoFactorError::InvalidToken
             } else if error == VerifyError::SpentBackupCode {

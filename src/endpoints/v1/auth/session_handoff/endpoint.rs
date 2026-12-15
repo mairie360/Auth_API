@@ -64,11 +64,12 @@ async fn take(redis: &Redis, code: &str) -> Result<Option<PendingSession>, Excha
     Ok(serde_json::from_str(&pending).ok())
 }
 
-fn spend_budget(limits: Option<&RateLimits>, request: &HttpRequest) -> Result<(), u64> {
+async fn spend_budget(limits: Option<&RateLimits>, request: &HttpRequest) -> Result<(), u64> {
     if let Some(limits) = limits {
         limits
             .refresh_per_ip
             .hit(&ip_key(client_ip(request)))
+            .await
             .map_err(|refused| refused.retry_after_seconds)?;
     }
     Ok(())
@@ -168,6 +169,7 @@ pub async fn session_handoff(
     request: HttpRequest,
 ) -> Result<impl Responder, RefreshError> {
     spend_budget(limits.as_ref().map(web::Data::get_ref), &request)
+        .await
         .map_err(RefreshError::TooManyRequests)?;
     let view = body.into_inner();
     let device_info = view.device_info().unwrap_or_else(|| user_agent(&request));
@@ -299,6 +301,7 @@ pub async fn session_exchange(
     request: HttpRequest,
 ) -> Result<impl Responder, ExchangeError> {
     spend_budget(limits.as_ref().map(web::Data::get_ref), &request)
+        .await
         .map_err(ExchangeError::TooManyRequests)?;
     let pending = take(state.get_redis(), body.0.code())
         .await?

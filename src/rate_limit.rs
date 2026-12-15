@@ -17,6 +17,8 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use mairie360_api_lib::redis::redis_interface::Redis;
+
 /// Entries kept before expired windows are swept.
 const SWEEP_THRESHOLD: usize = 10_000;
 
@@ -62,29 +64,76 @@ struct Window {
 }
 
 /// At most `limit` hits per key within each `period`.
-#[derive(Debug)]
+/// A fixed-window budget: `limit` hits per `period` and per key.
+///
+/// With Redis ([`RateLimits::with_redis`]) the window is counted there, atomically (`INCR`), so every
+/// replica of the API spends the same budget and concurrent requests cannot overspend it. Without
+/// Redis, or when Redis refuses, the window is counted in the memory of this replica: a budget is
+/// never lifted because Redis is down.
 pub struct RateLimiter {
+    name: &'static str,
     limit: u32,
     period: Duration,
+    redis: Option<Redis>,
     windows: Mutex<HashMap<String, Window>>,
+}
+
+impl std::fmt::Debug for RateLimiter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RateLimiter")
+            .field("name", &self.name)
+            .field("limit", &self.limit)
+            .field("period", &self.period)
+            .field("shared", &self.redis.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl RateLimiter {
     #[must_use]
-    pub fn new(limit: u32, period: Duration) -> Self {
+    pub fn new(name: &'static str, limit: u32, period: Duration) -> Self {
         Self {
+            name,
             limit,
             period,
+            redis: None,
             windows: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Counts one hit for `key`.
+    /// Redis key of the window of `key`: the budget name and the SHA-256 of the key, so neither an
+    /// address nor an e-mail is written in a key name.
+    fn redis_key(&self, key: &str) -> String {
+        format!(
+            "rate_limit:{}:{}",
+            self.name,
+            crate::refresh_token::hash(key)
+        )
+    }
+
+    /// Spends one hit of `key`'s budget.
     ///
     /// # Errors
     ///
-    /// [`TooManyRequests`] once `key` used up its budget for the current window.
-    pub fn hit(&self, key: &str) -> Result<(), TooManyRequests> {
+    /// [`TooManyRequests`] when the budget of the current window is spent.
+    pub async fn hit(&self, key: &str) -> Result<(), TooManyRequests> {
+        if let Some(redis) = &self.redis {
+            match redis
+                .incr_window(&self.redis_key(key), self.period.as_secs().max(1))
+                .await
+            {
+                Ok(window) if window.count > u64::from(self.limit) => {
+                    return Err(TooManyRequests {
+                        retry_after_seconds: window.remaining_seconds.max(1),
+                    });
+                }
+                Ok(_) => return Ok(()),
+                Err(e) => tracing::warn!(
+                    budget = self.name,
+                    "Shared rate limit unavailable, counting on this replica: {e}"
+                ),
+            }
+        }
         self.hit_at(key, Instant::now())
     }
 
@@ -155,17 +204,21 @@ impl Default for RateLimits {
     fn default() -> Self {
         const MINUTE: Duration = Duration::from_secs(60);
         Self {
-            login_per_ip: RateLimiter::new(30, MINUTE),
-            login_per_email: RateLimiter::new(10, 15 * MINUTE),
-            forgot_password_per_ip: RateLimiter::new(10, 15 * MINUTE),
-            forgot_password_per_email: RateLimiter::new(3, 60 * MINUTE),
-            password_token_per_ip: RateLimiter::new(10, 15 * MINUTE),
-            confirm_email_per_ip: RateLimiter::new(10, 15 * MINUTE),
-            refresh_per_ip: RateLimiter::new(60, MINUTE),
-            password_check_per_user: RateLimiter::new(5, 15 * MINUTE),
-            second_factor_per_user: RateLimiter::new(20, 15 * MINUTE),
-            login_2fa_per_ip: RateLimiter::new(30, MINUTE),
-            login_2fa_per_user: RateLimiter::new(10, 15 * MINUTE),
+            login_per_ip: RateLimiter::new("login_per_ip", 30, MINUTE),
+            login_per_email: RateLimiter::new("login_per_email", 10, 15 * MINUTE),
+            forgot_password_per_ip: RateLimiter::new("forgot_password_per_ip", 10, 15 * MINUTE),
+            forgot_password_per_email: RateLimiter::new(
+                "forgot_password_per_email",
+                3,
+                60 * MINUTE,
+            ),
+            password_token_per_ip: RateLimiter::new("password_token_per_ip", 10, 15 * MINUTE),
+            confirm_email_per_ip: RateLimiter::new("confirm_email_per_ip", 10, 15 * MINUTE),
+            refresh_per_ip: RateLimiter::new("refresh_per_ip", 60, MINUTE),
+            password_check_per_user: RateLimiter::new("password_check_per_user", 5, 15 * MINUTE),
+            second_factor_per_user: RateLimiter::new("second_factor_per_user", 20, 15 * MINUTE),
+            login_2fa_per_ip: RateLimiter::new("login_2fa_per_ip", 30, MINUTE),
+            login_2fa_per_user: RateLimiter::new("login_2fa_per_user", 10, 15 * MINUTE),
         }
     }
 }
@@ -177,6 +230,27 @@ impl RateLimits {
         let enabled = std::env::var("RATE_LIMIT_ENABLED")
             .map_or(true, |value| !value.trim().eq_ignore_ascii_case("false"));
         enabled.then(Self::default)
+    }
+
+    /// Counts every budget in `redis`, shared by all the replicas (MAIR-1290).
+    #[must_use]
+    pub fn with_redis(mut self, redis: &Redis) -> Self {
+        for limiter in [
+            &mut self.login_per_ip,
+            &mut self.login_per_email,
+            &mut self.forgot_password_per_ip,
+            &mut self.forgot_password_per_email,
+            &mut self.password_token_per_ip,
+            &mut self.confirm_email_per_ip,
+            &mut self.refresh_per_ip,
+            &mut self.password_check_per_user,
+            &mut self.second_factor_per_user,
+            &mut self.login_2fa_per_ip,
+            &mut self.login_2fa_per_user,
+        ] {
+            limiter.redis = Some(redis.clone());
+        }
+        self
     }
 }
 
@@ -205,7 +279,7 @@ mod tests {
 
     #[test]
     fn budget_is_enforced_then_renewed() {
-        let limiter = RateLimiter::new(2, Duration::from_secs(60));
+        let limiter = RateLimiter::new("test", 2, Duration::from_secs(60));
         let start = Instant::now();
         assert!(limiter.hit_at("a", start).is_ok());
         assert!(limiter.hit_at("a", start).is_ok());

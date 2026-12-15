@@ -207,15 +207,19 @@ pub async fn forgot_password(
 ) -> Result<impl Responder, ResetPasswordError> {
     let view = body.into_inner();
     if let Some(limits) = limits {
+        let refused = |refused: crate::rate_limit::TooManyRequests| {
+            ResetPasswordError::TooManyRequests(refused.retry_after_seconds)
+        };
         limits
             .forgot_password_per_ip
             .hit(&ip_key(client_ip(&request)))
-            .and_then(|()| {
-                limits
-                    .forgot_password_per_email
-                    .hit(&email_key(view.email()))
-            })
-            .map_err(|refused| ResetPasswordError::TooManyRequests(refused.retry_after_seconds))?;
+            .await
+            .map_err(refused)?;
+        limits
+            .forgot_password_per_email
+            .hit(&email_key(view.email()))
+            .await
+            .map_err(refused)?;
     }
     // The lookup, the token and the e-mail run after the answer: a known address would otherwise
     // answer later than an unknown one (a database read, two Redis writes and a call to Resend),

@@ -80,9 +80,11 @@ async fn main() -> std::io::Result<()> {
     // Stolen-session alerts (MAIR-773): the alerts that could not be sent right after their report are
     // retried every minute.
     auth_api::session_alerts::spawn_sweeper(data.clone(), account_emails.clone());
-    // Budgets of the public authentication routes (MAIR-390), shared by every worker of this
-    // replica. `RATE_LIMIT_ENABLED=false` turns them off (load tests).
-    let rate_limits = RateLimits::from_env().map(web::Data::new);
+    // Budgets of the public authentication routes (MAIR-390), counted in Redis so every replica
+    // spends the same ones (MAIR-1290). `RATE_LIMIT_ENABLED=false` turns them off (load tests).
+    let rate_limits = RateLimits::from_env()
+        .map(|limits| limits.with_redis(data.get_redis()))
+        .map(web::Data::new);
     // Key sealing the TOTP secrets (MAIR-805). Without it the second factor is off: accounts that
     // have one cannot sign in (503) rather than being opened without it.
     let second_factor_cipher = SecretCipher::from_env()

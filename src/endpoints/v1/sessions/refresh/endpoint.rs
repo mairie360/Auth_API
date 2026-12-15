@@ -338,6 +338,7 @@ pub async fn refresh(
         limits
             .refresh_per_ip
             .hit(&ip_key(client_ip(&request)))
+            .await
             .map_err(|refused| RefreshError::TooManyRequests(refused.retry_after_seconds))?;
     }
     let view = body.into_inner();

@@ -281,6 +281,14 @@ pub async fn passkey_setup(
     ensure_can_enrol(&state, user_id).await?;
     let device_info = pending.device_info.clone();
     let redis = state.get_redis();
+    let attempt = match two_factor::claim_setup_attempt(redis, view.token(), &pending).await {
+        Ok(attempt) => attempt,
+        Err(two_factor::AttemptRefused::Burnt) => return Err(SetupLoginError::InvalidToken.into()),
+        Err(two_factor::AttemptRefused::Unavailable(e)) => {
+            tracing::error!("Mandatory enrolment: could not count the attempt: {e}");
+            return Err(SetupLoginError::Internal.into());
+        }
+    };
     let stored = match finish_registration(
         &state,
         relying_party,
@@ -293,7 +301,7 @@ pub async fn passkey_setup(
         Ok(stored) => stored,
         Err(PasskeyError::InvalidRegistration) => {
             // A refused answer counts like a wrong code: the token is burnt at the fifth.
-            let burnt = two_factor::record_setup_failure(redis, view.token(), pending).await;
+            let burnt = two_factor::record_setup_failure(redis, view.token(), attempt).await;
             return Err(if burnt {
                 SetupLoginError::InvalidToken.into()
             } else {

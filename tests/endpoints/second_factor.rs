@@ -781,17 +781,19 @@ async fn mair_805_a_wrong_code_does_not_extend_the_login_token_lifetime() {
         .await
         .unwrap();
 
-    let burnt = two_factor::record_login_failure(redis, &token, aged.clone()).await;
-    assert!(!burnt);
+    let attempt = two_factor::claim_login_attempt(redis, &token, &aged)
+        .await
+        .unwrap();
+    assert_eq!(attempt, 1);
+    assert!(!two_factor::record_login_failure(redis, &token, attempt).await);
     let after = two_factor::read_login(redis, &token).await.unwrap();
-    assert_eq!(after.failures, 1);
     assert_eq!(
         after.expires_at, aged.expires_at,
         "a wrong code must not give the token a new five minutes"
     );
 
-    // Past its deadline the token is refused even while the key is still there, and a wrong
-    // code on it burns it.
+    // Past its deadline the token is refused even while the key is still there, and an attempt
+    // on it burns it.
     let expired = PendingLogin {
         expires_at: now_unix() - 1,
         ..aged
@@ -805,7 +807,40 @@ async fn mair_805_a_wrong_code_does_not_extend_the_login_token_lifetime() {
         .await
         .unwrap();
     assert!(two_factor::read_login(redis, &token).await.is_none());
-    assert!(two_factor::record_login_failure(redis, &token, expired).await);
+    assert_eq!(
+        two_factor::claim_login_attempt(redis, &token, &expired).await,
+        Err(two_factor::AttemptRefused::Burnt)
+    );
+}
+
+/// MAIR-1290: requests sent at once on one login token get distinct attempt numbers from one
+/// atomic counter, so no more than five codes are ever checked, and the token is burnt.
+#[actix_web::test]
+async fn mair_1290_concurrent_attempts_never_exceed_five_per_token() {
+    let env = env().await;
+    let redis = env.state.get_redis();
+    let token = two_factor::begin_login(redis, 4250, "test").await.unwrap();
+    let pending = two_factor::read_login(redis, &token).await.unwrap();
+
+    let claims = futures_util::future::join_all(
+        (0..20).map(|_| two_factor::claim_login_attempt(redis, &token, &pending)),
+    )
+    .await;
+    let mut granted: Vec<u64> = claims.iter().filter_map(|c| c.clone().ok()).collect();
+    granted.sort_unstable();
+    assert_eq!(
+        granted,
+        vec![1, 2, 3, 4, 5],
+        "five attempts, each counted once"
+    );
+    assert!(claims
+        .iter()
+        .filter(|c| c.is_err())
+        .all(|c| *c == Err(two_factor::AttemptRefused::Burnt)));
+    assert!(
+        two_factor::read_login(redis, &token).await.is_none(),
+        "the token is burnt once its attempts are spent"
+    );
 }
 
 #[actix_web::test]

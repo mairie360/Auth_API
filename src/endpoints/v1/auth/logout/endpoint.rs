@@ -146,6 +146,7 @@ pub async fn logout(
         limits
             .refresh_per_ip
             .hit(&ip_key(client_ip(&request)))
+            .await
             .map_err(|refused| LogoutError::TooManyRequests(refused.retry_after_seconds))?;
     }
     logout_request(&body.into_inner(), &state).await?;
