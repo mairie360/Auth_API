@@ -6,14 +6,9 @@
 //! reaches Postgres (where an over-long value or a NUL byte used to end in a `500`) nor comes back
 //! unescaped in a JSON response.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::str::FromStr;
 
-use actix_web::{dev::Payload, web, FromRequest, HttpRequest};
-
 use crate::phone::{Phone, PhoneChange};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
 /// `users.first_name`, `users.last_name`, `roles.name` and `groups.name` are `VARCHAR(64)`.
@@ -41,7 +36,7 @@ pub const MAX_SEARCH_LENGTH: usize = 255;
 // of this API's own fields (e-mail, phone, password).
 pub use mairie360_api_lib::validation::{
     check_description, check_label, check_length, check_no_control, check_opaque, check_optional,
-    Validate, ValidatedQuery, ValidationError,
+    Validate, ValidatedJson, ValidatedQuery, ValidationError,
 };
 
 /// An e-mail address that can be written to `users.email` and used as a mail recipient.
@@ -165,54 +160,6 @@ pub fn check_password_identity(
             &format!("must not contain the account's {fragment}"),
         ))
     })
-}
-
-// ValidatedJson stays here until mairie360/API_lib#290 is released: actix-web 4.22 answers 415
-// to a body that is not JSON, and the lib's extractor passes it on, while the contract says 400.
-fn bad_request(error: &ValidationError) -> actix_web::Error {
-    actix_web::error::ErrorBadRequest(error.to_string())
-}
-
-/// actix-web 4.22 answers `415` when the body is not JSON (no or another `Content-Type`); every
-/// operation documents `400` for it, which actix answered until 4.21. Keep the documented status.
-fn content_type_is_bad_request(error: actix_web::Error) -> actix_web::Error {
-    if matches!(
-        error.as_error::<actix_web::error::JsonPayloadError>(),
-        Some(actix_web::error::JsonPayloadError::ContentType)
-    ) {
-        actix_web::error::ErrorBadRequest(error.to_string())
-    } else {
-        error
-    }
-}
-
-/// `web::Json<T>` followed by [`Validate::validate`]: answers `400` when either fails.
-pub struct ValidatedJson<T>(pub T);
-
-impl<T> ValidatedJson<T> {
-    pub fn into_inner(self) -> T {
-        self.0
-    }
-}
-
-impl<T> FromRequest for ValidatedJson<T>
-where
-    T: DeserializeOwned + Validate + 'static,
-{
-    type Error = actix_web::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<Self, Self::Error>>>>;
-
-    fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
-        let json = web::Json::<T>::from_request(req, payload);
-        Box::pin(async move {
-            let value = json
-                .await
-                .map_err(content_type_is_bad_request)?
-                .into_inner();
-            value.validate().map_err(|e| bad_request(&e))?;
-            Ok(Self(value))
-        })
-    }
 }
 
 #[cfg(test)]
