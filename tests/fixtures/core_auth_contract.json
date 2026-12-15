@@ -308,6 +308,15 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "429": {
             "content": {
               "text/plain": {
@@ -1102,6 +1111,15 @@
             }
           },
           "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "text/plain": {
                 "schema": {

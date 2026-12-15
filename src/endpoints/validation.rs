@@ -6,7 +6,6 @@
 //! reaches Postgres (where an over-long value or a NUL byte used to end in a `500`) nor comes back
 //! unescaped in a JSON response.
 
-use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::str::FromStr;
@@ -37,86 +36,13 @@ pub const MAX_TOKEN_LENGTH: usize = 512;
 /// Free-text search filters of the listing routes.
 pub const MAX_SEARCH_LENGTH: usize = 255;
 
-/// Why a request value was rejected; its text is the body of the `400` response.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValidationError(String);
-
-impl ValidationError {
-    pub(crate) fn new(field: &str, reason: &str) -> Self {
-        Self(format!("Invalid `{field}`: {reason}"))
-    }
-}
-
-impl fmt::Display for ValidationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// Implemented by every request view extracted with [`ValidatedJson`] or [`ValidatedQuery`].
-pub trait Validate {
-    /// # Errors
-    ///
-    /// Returns the first field that does not satisfy its constraints.
-    fn validate(&self) -> Result<(), ValidationError>;
-}
-
-fn check_length(field: &str, value: &str, max: usize) -> Result<(), ValidationError> {
-    if value.chars().count() > max {
-        return Err(ValidationError::new(
-            field,
-            &format!("must be at most {max} characters"),
-        ));
-    }
-    Ok(())
-}
-
-fn check_no_control(field: &str, value: &str) -> Result<(), ValidationError> {
-    if value.chars().any(char::is_control) {
-        return Err(ValidationError::new(
-            field,
-            "must not contain control characters",
-        ));
-    }
-    Ok(())
-}
-
-/// A short label (person name, role or group name): not blank, at most `max` characters, no
-/// control character.
-///
-/// `<` and `>` are accepted (MAIR-426): the API serves JSON with `nosniff`, and escaping text for
-/// HTML is the fronts' job (React escapes it), so "budget > 10 000 €" or "<3" are valid names.
-///
-/// # Errors
-///
-/// Returns a [`ValidationError`] naming `field` when one of the rules is broken.
-pub fn check_label(field: &str, value: &str, max: usize) -> Result<(), ValidationError> {
-    if value.trim().is_empty() {
-        return Err(ValidationError::new(field, "must not be empty"));
-    }
-    check_length(field, value, max)?;
-    check_no_control(field, value)
-}
-
-/// A free-text description: may be empty, at most `max` characters, line breaks and tabs
-/// allowed, no other control character.
-///
-/// # Errors
-///
-/// Returns a [`ValidationError`] naming `field` when one of the rules is broken.
-pub fn check_description(field: &str, value: &str, max: usize) -> Result<(), ValidationError> {
-    check_length(field, value, max)?;
-    if value
-        .chars()
-        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-    {
-        return Err(ValidationError::new(
-            field,
-            "must not contain control characters other than line breaks and tabs",
-        ));
-    }
-    Ok(())
-}
+// The generic part (the error, the trait, the extractors and the label / description / opaque
+// checks) is served by `mairie360_api_lib::validation` since MAIR-1245; this module keeps the rules
+// of this API's own fields (e-mail, phone, password).
+pub use mairie360_api_lib::validation::{
+    check_description, check_label, check_length, check_no_control, check_opaque, check_optional,
+    Validate, ValidatedQuery, ValidationError,
+};
 
 /// An e-mail address that can be written to `users.email` and used as a mail recipient.
 ///
@@ -241,29 +167,8 @@ pub fn check_password_identity(
     })
 }
 
-/// An opaque value only compared or stored as text (token, credential, `device_info`, search
-/// filter): at most `max` characters and no control character (Postgres rejects NUL bytes).
-///
-/// # Errors
-///
-/// Returns a [`ValidationError`] naming `field` when one of the rules is broken.
-pub fn check_opaque(field: &str, value: &str, max: usize) -> Result<(), ValidationError> {
-    check_length(field, value, max)?;
-    check_no_control(field, value)
-}
-
-/// Runs `check` on `value` when it is present.
-///
-/// # Errors
-///
-/// Returns the error of `check`.
-pub fn check_optional<F>(value: Option<&str>, check: F) -> Result<(), ValidationError>
-where
-    F: FnOnce(&str) -> Result<(), ValidationError>,
-{
-    value.map_or(Ok(()), check)
-}
-
+// ValidatedJson stays here until mairie360/API_lib#290 is released: actix-web 4.22 answers 415
+// to a body that is not JSON, and the lib's extractor passes it on, while the contract says 400.
 fn bad_request(error: &ValidationError) -> actix_web::Error {
     actix_web::error::ErrorBadRequest(error.to_string())
 }
@@ -304,32 +209,6 @@ where
                 .await
                 .map_err(content_type_is_bad_request)?
                 .into_inner();
-            value.validate().map_err(|e| bad_request(&e))?;
-            Ok(Self(value))
-        })
-    }
-}
-
-/// `web::Query<T>` followed by [`Validate::validate`]: answers `400` when either fails.
-pub struct ValidatedQuery<T>(pub T);
-
-impl<T> ValidatedQuery<T> {
-    pub fn into_inner(self) -> T {
-        self.0
-    }
-}
-
-impl<T> FromRequest for ValidatedQuery<T>
-where
-    T: DeserializeOwned + Validate + 'static,
-{
-    type Error = actix_web::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<Self, Self::Error>>>>;
-
-    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
-        let query = web::Query::<T>::from_query(req.query_string());
-        Box::pin(async move {
-            let value = query?.into_inner();
             value.validate().map_err(|e| bad_request(&e))?;
             Ok(Self(value))
         })

@@ -46,6 +46,10 @@ async fn mair_1239_auth_api_is_held_to_the_authentication_perimeter() {
         "DELETE FROM sessions WHERE user_id = -1",
         "SELECT * FROM connection_logs LIMIT 1",
         "SELECT check_access(1, 'groups', 'read', 1)",
+        // MAIR-1416: the history is written by Database's trigger only.
+        "INSERT INTO password_history (user_id, password) VALUES (-1, 'x')",
+        "UPDATE password_history SET password = password WHERE user_id = -1",
+        "DELETE FROM password_history WHERE user_id = -1",
     ] {
         let error = sqlx::query(sql)
             .fetch_optional(&pool)
@@ -68,6 +72,8 @@ async fn mair_1239_auth_api_reads_what_a_sign_in_checks() {
         "SELECT required FROM two_factor_policy WHERE id = 1",
         "SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id LIMIT 1",
         "UPDATE users SET email = email WHERE id = -1",
+        // MAIR-1416: a new password is compared with the previous ones.
+        "SELECT user_id, password, created_at FROM password_history LIMIT 1",
     ] {
         sqlx::query(sql)
             .fetch_optional(&pool)
