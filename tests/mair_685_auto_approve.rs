@@ -1,6 +1,6 @@
 //! The Renovate auto-approval is the reusable workflow of mairie360/CICD, which approves a Renovate
 //! pull request only while Renovate alone wrote and pushed its branch: this repository only calls
-//! it, with the same release on both pins and no permission beyond `pull-requests: write`.
+//! it, with the same commit on both pins and no permission beyond `pull-requests: write`.
 
 use std::fs;
 use std::path::PathBuf;
@@ -22,25 +22,21 @@ fn mair_685_auto_approve_calls_the_reusable_workflow_of_cicd() {
         .filter_map(|line| live(line).strip_prefix("uses: "))
         .collect();
     assert_eq!(uses.len(), 1, "one call and no local step: {uses:?}");
-    let tag = uses[0]
+    let sha = uses[0]
         .strip_prefix("mairie360/CICD/.github/workflows/auto-approve.yml@")
         .expect("calls the auto-approval of mairie360/CICD");
-    let parts: Vec<&str> = tag
-        .strip_prefix('v')
-        .unwrap_or_default()
-        .split('.')
-        .collect();
+    // MAIR-1304: pinned by commit SHA (a moved tag cannot change what runs), release tag in a comment.
     assert!(
-        parts.len() == 3
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())),
-        "pinned to a release tag: {tag}"
+        sha.len() == 40
+            && sha
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        "pinned to a commit SHA: {sha}"
     );
-    let input = format!("cicd_version: {tag}");
+    let input = format!("cicd_version: \"{sha}\"");
     assert!(
         text.lines().any(|line| live(line) == input),
-        "cicd_version is {tag} too"
+        "cicd_version is {sha} too"
     );
     assert!(
         !text.lines().any(|line| live(line) == "steps:"),

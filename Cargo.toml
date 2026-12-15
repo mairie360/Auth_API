@@ -76,3 +76,10 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
+# Smaller and faster binary: cross-crate inlining (thin LTO, close to fat LTO for a fraction of the build time), one
+# codegen unit, no symbols (fewer code pages resident in memory, lighter image). `panic` stays `unwind` on purpose: a
+# panicking handler only takes its worker down (the request gets no answer, actix-server starts a new worker), while
+# `abort` would stop the whole process.
+lto = "thin"
+codegen-units = 1
+strip = true
