@@ -52,6 +52,9 @@ steps:
   - name: change the password with a too short one (deliberate error)
     request: {method: POST, path: /api/v1/auth/force_change_password, json: {token: "{{first_connection_token}}", new_password: "Mk1!"}}
     expect: [400]
+  - name: change the password to the imposed one (deliberate error, MAIR-1416)
+    request: {method: POST, path: /api/v1/auth/force_change_password, json: {token: "{{first_connection_token}}", new_password: "{{marker.password}}"}}
+    expect: [409]
   - name: change the password at first connection
     request: {method: POST, path: /api/v1/auth/force_change_password, json: {token: "{{first_connection_token}}", new_password: "{{marker.password}}2"}}
   - name: log in
