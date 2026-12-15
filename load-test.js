@@ -443,16 +443,20 @@ const policyHandlers = {
   // MAIR-1286: the challenge needs the current password of the signed-in account, not only its JWT.
   'POST /api/v1/user/me/passkeys/options/': ({ request }) =>
     withPasskeysAllowed(() => {
-      const headers = bearer(login(activeAccount('pk-options')).jwt);
-      return check(request({ body: { current_password: PASSWORD }, headers }), {
+      const account = activeAccount('pk-options');
+      const headers = bearer(login(account).jwt);
+      const ok = check(request({ body: { current_password: PASSWORD }, headers }), {
         'passkey registration options 200': (r) => r.status === 200 && !!r.json('options.publicKey.challenge'),
       });
+      deleteUser(account.id);
+      return ok;
     }),
   'POST /api/v1/user/me/passkeys/': ({ request }) =>
     withPasskeysAllowed(() => {
-      const headers = bearer(login(activeAccount('pk-register')).jwt);
+      const account = activeAccount('pk-register');
+      const headers = bearer(login(account).jwt);
       fixture('POST', '/api/v1/user/me/passkeys/options/', { current_password: PASSWORD }, { headers });
-      return check(
+      const ok = check(
         request({
           headers,
           body: { label: 'k6', credential: FORGED_REGISTRATION },
@@ -460,6 +464,8 @@ const policyHandlers = {
         }),
         { 'forged registration 400': (r) => r.status === 400 },
       );
+      deleteUser(account.id);
+      return ok;
     }),
   'PATCH /api/v1/user/me/passkeys/{id}/': ({ request }) =>
     check(
