@@ -74,8 +74,20 @@ for K6_MODULE in $MODULES; do
     echo "==> [$K6_MODULE 1/4] Starting the stack and the k6 load test of module $K6_MODULE..."
     # Fresh database on every run: a volume left by a previous run would hand the stack its rows
     # (accounts another module created or archived) instead of the seed under test.
-    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans > /dev/null 2>&1
-    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" up -d
+    if ! docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans > /dev/null 2>&1; then
+        echo "==> Module $K6_MODULE: the previous stack could not be removed, the module does not run"
+        EXIT_CODE=1
+        FAILED="$FAILED $K6_MODULE"
+        continue
+    fi
+    if ! docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" up -d; then
+        # The scan never started: do not wait on a container a previous module may have left.
+        echo "==> Module $K6_MODULE: the stack did not start, the module does not run"
+        docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans
+        EXIT_CODE=1
+        FAILED="$FAILED $K6_MODULE"
+        continue
+    fi
 
     echo "==> [$K6_MODULE 2/4] Waiting for the k6 load test to finish..."
     docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" wait "$SERVICE_NAME"

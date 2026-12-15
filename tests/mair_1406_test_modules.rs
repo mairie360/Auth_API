@@ -158,7 +158,8 @@ fn mair_1406_every_operation_belongs_to_exactly_one_module() {
 #[test]
 fn mair_1406_zap_module_specs_add_up_to_the_contract() {
     let spec = contract();
-    let dir: PathBuf = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("mair-1406-zap-{}", std::process::id()));
+    let dir: PathBuf = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("mair-1406-zap-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temporary directory");
     let spec_file = dir.join("openapi.json");
     std::fs::write(&spec_file, spec.to_string()).expect("contract written");
@@ -308,7 +309,19 @@ fn mair_1406_test_modules_runs_exactly_the_modules_named() {
             pair,
             "{script}: blanks"
         );
-        for refused in ["no-such-module", "*", &format!("{first},nope")] {
+        assert_eq!(
+            dry_run(script, Some(&format!("{first},all"))).as_ref(),
+            Some(&all),
+            "{script}: `all` with a known name is every module"
+        );
+        // `all` does not hide an unknown name, whichever comes first.
+        for refused in [
+            "no-such-module",
+            "*",
+            &format!("{first},nope"),
+            "all,nope",
+            "nope,all",
+        ] {
             assert_eq!(
                 dry_run(script, Some(refused)),
                 None,

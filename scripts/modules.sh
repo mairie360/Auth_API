@@ -23,10 +23,12 @@ select_modules() {
     known="$(all_modules)" || return 1
     # `read -a` splits on the blanks without expanding globs (a `*` stays a name, and is refused).
     read -r -a names <<< "${requested//,/ }"
+    # Every name is checked before `all` is applied: `all,bogus` fails like `bogus,all`.
+    local every=0
     for name in "${names[@]}"; do
         if [ "$name" = "all" ]; then
-            printf '%s\n' "$known"
-            return 0
+            every=1
+            continue
         fi
         if ! grep -qxF -- "$name" <<< "$known"; then
             echo "unknown module '$name' (known: $(echo "$known" | tr '\n' ' ')all)" >&2
@@ -34,7 +36,7 @@ select_modules() {
         fi
         grep -qxF -- "$name" <<< "$selected" || selected="$selected$name"$'\n'
     done
-    if [ -z "$selected" ]; then
+    if [ "$every" = 1 ] || [ -z "$selected" ]; then
         printf '%s\n' "$known"
     else
         printf '%s' "$selected"

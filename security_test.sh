@@ -56,8 +56,20 @@ for ZAP_MODULE in $MODULES; do
     export ZAP_MODULE
     echo "==> [$ZAP_MODULE 1/4] Starting the stack and the ZAP scan of module $ZAP_MODULE..."
     # Fresh stack: a volume left by a previous run would hand this one its rows.
-    docker compose -f "$COMPOSE_FILE" down -v --remove-orphans > /dev/null 2>&1
-    docker compose -f "$COMPOSE_FILE" up -d
+    if ! docker compose -f "$COMPOSE_FILE" down -v --remove-orphans > /dev/null 2>&1; then
+        echo "==> Module $ZAP_MODULE: the previous stack could not be removed, the module does not run"
+        EXIT_CODE=1
+        FAILED="$FAILED $ZAP_MODULE"
+        continue
+    fi
+    if ! docker compose -f "$COMPOSE_FILE" up -d; then
+        # The scan never started: do not wait on a container a previous module may have left.
+        echo "==> Module $ZAP_MODULE: the stack did not start, the module does not run"
+        docker compose -f "$COMPOSE_FILE" down -v --remove-orphans
+        EXIT_CODE=1
+        FAILED="$FAILED $ZAP_MODULE"
+        continue
+    fi
 
     echo "==> [$ZAP_MODULE 2/4] Waiting for the ZAP scan to finish..."
     docker compose -f "$COMPOSE_FILE" wait "$SERVICE_NAME"
