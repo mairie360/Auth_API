@@ -352,6 +352,9 @@
     },
     "/api/v1/auth/forgot_password": {
       "post": {
+        "tags": [
+          "Auth"
+        ],
         "operationId": "forgot_password",
         "requestBody": {
           "content": {
@@ -375,24 +378,15 @@
             }
           },
           "429": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
             "headers": {
               "Retry-After": {
                 "schema": {
+                  "type": "integer",
                   "format": "int64",
-                  "minimum": 0,
-                  "type": "integer"
+                  "minimum": 0
                 }
               }
-            }
-          },
-          "500": {
+            },
             "content": {
               "text/plain": {
                 "schema": {
@@ -401,10 +395,7 @@
               }
             }
           }
-        },
-        "tags": [
-          "Auth"
-        ]
+        }
       }
     },
     "/api/v1/auth/jwks": {

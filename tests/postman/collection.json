@@ -1162,7 +1162,8 @@
                   "    pm.response.to.have.status(200);",
                   "});",
                   "// The reset link lands in the fake Resend's request journal (tests/fake-resend/README.md).",
-                  "pm.sendRequest({",
+                  "// The reset is prepared after the answer (MAIR-1288, same answer time for every address): read the journal a moment later.",
+                  "setTimeout(() => pm.sendRequest({",
                   "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
                   "    method: 'POST',",
                   "    header: { 'Content-Type': 'application/json' },",
@@ -1177,7 +1178,7 @@
                   "        pm.expect(token, 'token in RESET_URL').to.be.ok;",
                   "        pm.environment.set('reset_token', token[1]);",
                   "    });",
-                  "});"
+                  "}), 1000);"
                 ]
               }
             }
@@ -4336,7 +4337,8 @@
                   "pm.test(\"Status is 200\", function () {",
                   "    pm.response.to.have.status(200);",
                   "});",
-                  "pm.sendRequest({",
+                  "// The reset is prepared after the answer (MAIR-1288, same answer time for every address): read the journal a moment later.",
+                  "setTimeout(() => pm.sendRequest({",
                   "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
                   "    method: 'POST',",
                   "    header: { 'Content-Type': 'application/json' },",
@@ -4351,7 +4353,7 @@
                   "        pm.expect(token, 'token in RESET_URL').to.be.ok;",
                   "        pm.environment.set('tf_reset_token', token[1]);",
                   "    });",
-                  "});"
+                  "}), 1000);"
                 ]
               }
             }
@@ -9809,7 +9811,8 @@
                   "pm.test(\"Status is 200\", function () {",
                   "    pm.response.to.have.status(200);",
                   "});",
-                  "pm.sendRequest({",
+                  "// The reset is prepared after the answer (MAIR-1288, same answer time for every address): read the journal a moment later.",
+                  "setTimeout(() => pm.sendRequest({",
                   "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
                   "    method: 'POST',",
                   "    header: { 'Content-Type': 'application/json' },",
@@ -9824,7 +9827,7 @@
                   "        pm.expect(token, 'token in RESET_URL').to.be.ok;",
                   "        pm.environment.set('reset_token_694', token[1]);",
                   "    });",
-                  "});"
+                  "}), 1000);"
                 ]
               }
             }

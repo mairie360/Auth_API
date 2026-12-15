@@ -161,7 +161,7 @@ async fn a_pending_invitation_does_not_block_forgot_password() {
         test::call_service(&app, forgot).await.status(),
         StatusCode::OK
     );
-    let sent = fake_resend::sent_to(&email);
+    let sent = fake_resend::wait_sent_to(&email, 2).await;
     assert_eq!(sent.len(), 2, "invitation then reset: {sent:?}");
     assert_eq!(sent[1]["template"]["id"], "account-password-reset");
 }

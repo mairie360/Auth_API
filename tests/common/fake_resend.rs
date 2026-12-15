@@ -116,3 +116,24 @@ pub fn invitation_token(body: &Value) -> String {
         .map(|(_, token)| token.to_string())
         .expect("SET_PASSWORD_URL without a token")
 }
+
+/// `forgot_password` prepares the reset after its answer (constant answer time, MAIR-1288): waits
+/// until `email` has received at least `count` e-mails, then returns them.
+#[allow(dead_code)]
+pub async fn wait_sent_to(email: &str, count: usize) -> Vec<serde_json::Value> {
+    for _ in 0..100 {
+        let sent = sent_to(email);
+        if sent.len() >= count {
+            return sent;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{email} did not receive {count} e-mail(s) in time");
+}
+
+/// Gives the work `forgot_password` runs after its answer the time to finish, before checking that
+/// it did nothing (MAIR-1288).
+#[allow(dead_code)]
+pub async fn settle() {
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+}

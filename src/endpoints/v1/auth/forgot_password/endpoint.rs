@@ -147,8 +147,11 @@ async fn forgot_password_trigger(
                    To avoid revealing which e-mails have an account, the answer is **always the \
                    same empty `200`**, whether the address is unknown, already has a pending \
                    reset (no second e-mail is sent until the first token is used) or matches an \
-                   account. The token is never returned in the response. Only infrastructure \
-                   failures answer `500`.\n\n\
+                   account. The token is never returned in the response.\n\n\
+                   **Constant answer time:** the account lookup, the token and the e-mail run \
+                   after the answer, so a known address does not answer later than an unknown \
+                   one. A database, Redis or Resend failure is therefore never answered: it is \
+                   logged, the unsent token is dropped, and the agent can ask again at once.\n\n\
                    Every non-archived account is eligible, whether it was activated or not; an \
                    archived account is treated like an unknown address.\n\n\
                    Rate limited: 10 requests per 15 minutes per client address and 3 per hour per \
@@ -179,13 +182,6 @@ async fn forgot_password_trigger(
                 ("Retry-After" = u64, description = "Seconds to wait before the next request.")
             ),
             example = json!("Too many requests, please try again later.")
-        ),
-        (
-            status = 500,
-            description = "Database or Redis failure, or Resend refused or could not receive the e-mail. The unsent token is dropped, so the request can be retried at once.",
-            body = String,
-            content_type = "text/plain",
-            example = json!("An error occurred while sending the email.")
         )
     ),
     tag = "Auth"
@@ -213,6 +209,14 @@ pub async fn forgot_password(
             })
             .map_err(|refused| ResetPasswordError::TooManyRequests(refused.retry_after_seconds))?;
     }
-    forgot_password_trigger(state, emails.as_ref().map(web::Data::get_ref), view).await?;
+    // The lookup, the token and the e-mail run after the answer: a known address would otherwise
+    // answer later than an unknown one (a database read, two Redis writes and a call to Resend),
+    // which tells whether it has an account. Their failures are logged, never answered.
+    tokio::spawn(async move {
+        let emails = emails.as_ref().map(web::Data::get_ref);
+        if let Err(e) = forgot_password_trigger(state, emails, view).await {
+            tracing::error!("Forgot password: the reset could not be prepared: {e}");
+        }
+    });
     Ok(HttpResponse::Ok())
 }

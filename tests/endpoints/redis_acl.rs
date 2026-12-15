@@ -107,6 +107,8 @@ async fn forgot_password_flow_works_under_the_acl() {
             .to_request()
     );
     assert_eq!(status, StatusCode::OK, "{body}");
+    // The reset is prepared after the answer (MAIR-1288): its e-mail is the last step.
+    crate::common::fake_resend::wait_sent_to(&email, 1).await;
 
     let mut admin = redis.admin();
     let token_key = format!("core-api:{email}/forgot_password_token");
