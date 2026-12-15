@@ -63,7 +63,7 @@ fn mair_1237_every_moved_operation_keeps_the_contract_it_had_in_core() {
             operations += 1;
         }
     }
-    assert_eq!(operations, 20, "the fixture lists every moved operation");
+    assert_eq!(operations, 22, "the fixture lists every moved operation");
     for (name, expected) in core["schemas"].as_object().unwrap() {
         assert_eq!(
             &published["components"]["schemas"][name], expected,

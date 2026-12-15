@@ -6,7 +6,6 @@
 //! serve `500`s.
 
 use actix_web::{get, web, HttpResponse, Responder};
-use mairie360_api_lib::database::db_interface::{ApiRequestDto, QueryParam};
 use mairie360_api_lib::state::AppState;
 use std::time::Duration;
 use utoipa::OpenApi;
@@ -18,19 +17,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 /// the replica's key prefix, which the Redis ACL of the chart allows.
 const REDIS_PROBE_KEY: &str = "readiness-probe";
 
-/// `SELECT 1`: a round trip to Postgres through the pool.
-#[derive(serde::Deserialize)]
-pub struct PingQueryView;
-
-impl ApiRequestDto for PingQueryView {
-    fn query_sql(&self) -> &'static str {
-        "SELECT 1"
-    }
-
-    fn query_params(&self) -> &[QueryParam] {
-        &[]
-    }
-}
+/// `SELECT 1`: a round trip to Postgres through the pool (served by the lib since MAIR-1245).
+pub use mairie360_api_lib::database::query_views::PingQueryView;
 
 /// Whether Postgres answers within [`CHECK_TIMEOUT`].
 pub async fn postgres_ready(state: &AppState) -> bool {
