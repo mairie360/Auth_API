@@ -10,6 +10,7 @@ use crate::endpoints::v1::auth::reset_password::view::{
     ResetPasswordResponseView, ResetPasswordView,
 };
 use crate::endpoints::validation::ValidatedJson;
+use crate::password_reuse::{self, ReuseCheckError, PASSWORD_REUSED_MESSAGE};
 use crate::passwords;
 use crate::rate_limit::{ip_key, too_many_requests_response, RateLimits};
 use crate::redis_keys::{current_reset_link_key, pending_reset_key, INVITATION_TTL_SECONDS};
@@ -30,6 +31,8 @@ enum ResetPasswordError {
     /// The new password breaks the identity rule (MAIR-757); the text names it.
     Rejected(String),
     RedisError,
+    /// The new password is the current one or a recent one (MAIR-1416): the link is kept.
+    Reused,
     TokenGenerationError,
     TooManyRequests(u64),
     UnknownToken,
@@ -55,6 +58,7 @@ impl std::fmt::Display for ResetPasswordError {
                 )
             }
             Self::Rejected(reason) => f.write_str(reason),
+            Self::Reused => f.write_str(PASSWORD_REUSED_MESSAGE),
             Self::TooManyRequests(_) => write!(f, "Too many requests, please try again later."),
             Self::UnknownToken => {
                 write!(f, "Unknown token")
@@ -81,6 +85,7 @@ impl ResponseError for ResetPasswordError {
             | Self::TokenGenerationError
             | Self::SecondStepFailed => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Rejected(_) => StatusCode::BAD_REQUEST,
+            Self::Reused => StatusCode::CONFLICT,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::UnknownToken => StatusCode::UNAUTHORIZED,
             Self::TwoFactorRequired(_) | Self::TwoFactorSetupRequired(..) => StatusCode::ACCEPTED,
@@ -91,6 +96,9 @@ impl ResponseError for ResetPasswordError {
     fn error_response(&self) -> HttpResponse {
         if let Self::TooManyRequests(retry_after) = self {
             return too_many_requests_response(*retry_after);
+        }
+        if matches!(self, Self::Reused) {
+            return password_reuse::reused_response();
         }
         if let Self::TwoFactorRequired(token) = self {
             return HttpResponse::build(self.status_code())
@@ -162,6 +170,16 @@ async fn reset_pwd(
     )
     .await
     .map_err(identity_error)?;
+    // Compared on the locked row with the passwords the write replaces (MAIR-1416). A refusal rolls
+    // the transaction back before the link is spent.
+    match password_reuse::is_reused_in(&mut tx, user_id, new_password).await {
+        Ok(false) => {}
+        Ok(true) => return Err(ResetPasswordError::Reused),
+        Err(ReuseCheckError::UnknownUser) => return Err(ResetPasswordError::UnknownToken),
+        Err(ReuseCheckError::Database(_) | ReuseCheckError::Verification) => {
+            return Err(ResetPasswordError::DatabaseError)
+        }
+    }
     // Proving ownership of the mailbox also completes a pending first connection: the account no
     // longer asks for a password change at the next login (MAIR-390).
     let _: i64 = tx
@@ -366,6 +384,13 @@ async fn reset_password_trigger(
             body = String,
             content_type = "text/plain",
             example = json!("Unknown token")
+        ),
+        (
+            status = 409,
+            description = "The new password is the current password or one of the five previous ones of the account. Nothing is changed and the reset token stays usable: send another password.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("password_reused: this password was used recently, choose a new one.")
         ),
         (
             status = 429,

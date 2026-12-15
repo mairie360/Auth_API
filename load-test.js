@@ -49,6 +49,9 @@ const AUTH = { Authorization: `Bearer ${TOKEN}` };
 
 const FIRST_PASSWORD = 'MotDePasse!123';
 const PASSWORD = 'NouveauMotDePasse!123';
+// A reset must choose a password the account never had (MAIR-1416: the current one and the five
+// previous ones answer 409 password_reused).
+const RESET_PASSWORD = 'AutreMotDePasse!456';
 const DEVICE = 'k6 load test';
 
 // p(95) latency budget of each family of operations, in ms (reference machine).
@@ -316,7 +319,7 @@ const writeHandlers = {
     const account = activeAccount('reset');
     fixture('POST', '/api/v1/auth/forgot_password', { email: account.email });
     const res = request({
-      body: { token: resetToken(account.email), new_password: FIRST_PASSWORD, device_info: DEVICE },
+      body: { token: resetToken(account.email), new_password: RESET_PASSWORD, device_info: DEVICE },
     });
     check(res, { 'reset password 200': (r) => r.status === 200 && !!r.headers.Authorization });
     if (res.status === 200) {
