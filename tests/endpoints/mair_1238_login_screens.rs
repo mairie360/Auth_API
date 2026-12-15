@@ -9,7 +9,7 @@ use auth_api::database::sessions::create_session::CreateSessionQueryView;
 use auth_api::endpoints::session_guard::session_guard;
 use auth_api::endpoints::v1::auth::enrolment::two_factor::{confirm_enrolment, start_enrolment};
 use auth_api::endpoints::{config, public_config};
-use auth_api::passkeys::Passkeys;
+use auth_api::passkeys::{self, Passkeys};
 use auth_api::second_factor::{code_for_step, now_unix, step_at, SecretCipher};
 use auth_api::session_jwt::generate_session_jwt;
 use auth_api::session_revocation::publish_revoked_sessions;
@@ -568,6 +568,7 @@ async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
     let app = init_app!(env.state, env.passkeys);
     let (id, _) = create_account(&env.raw).await;
     let auth = bearer(&env.state, id).await;
+    let user_id = u64::try_from(id).unwrap();
 
     for (body, expected) in [
         (json!({}), StatusCode::BAD_REQUEST),
@@ -593,6 +594,12 @@ async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
                 .set_json(body.clone())
         );
         assert_eq!(status, expected, "{body}: {text}");
+        assert!(
+            passkeys::take_register(env.state.get_redis(), user_id)
+                .await
+                .is_none(),
+            "{body}: a refused proof starts no ceremony"
+        );
     }
     let (status, _, _) = call!(
         app,
@@ -601,6 +608,9 @@ async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
             .insert_header(auth.clone())
     );
     assert_eq!(status, StatusCode::BAD_REQUEST, "no body at all");
+    assert!(passkeys::take_register(env.state.get_redis(), user_id)
+        .await
+        .is_none());
 
     // No ceremony was started by a refused proof: an answer registers nothing.
     let (status, _, _) = call!(
@@ -641,12 +651,14 @@ async fn mair_1286_the_current_password_or_a_totp_code_starts_the_registration()
     assert!(body["options"]["publicKey"]["challenge"].is_string());
 
     let secret = enrol_totp(&env.state, id).await;
+    // One code for both requests: a step boundary between them must not turn the replay into a fresh code.
+    let code = totp(&secret, step_at(now_unix()) + 1);
     let (status, _, text) = call!(
         app,
         test::TestRequest::post()
             .uri(OPTIONS)
             .insert_header(auth.clone())
-            .set_json(json!({ "code": totp(&secret, step_at(now_unix()) + 1) }))
+            .set_json(json!({ "code": code }))
     );
     assert_eq!(status, StatusCode::OK, "{text}");
 
@@ -656,7 +668,7 @@ async fn mair_1286_the_current_password_or_a_totp_code_starts_the_registration()
         test::TestRequest::post()
             .uri(OPTIONS)
             .insert_header(auth.clone())
-            .set_json(json!({ "code": totp(&secret, step_at(now_unix()) + 1) }))
+            .set_json(json!({ "code": code }))
     );
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
