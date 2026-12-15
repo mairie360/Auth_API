@@ -92,6 +92,43 @@ pub struct PasswordVerificationView {
     pub valid: bool,
 }
 
+/// A new password to compare with the recent ones of an account (MAIR-1416).
+#[derive(Deserialize, Serialize, ToSchema)]
+pub struct ReusedPasswordView {
+    /// Id of the account.
+    #[schema(example = 42)]
+    user_id: u64,
+    /// The new password in clear, at most 255 characters.
+    #[schema(example = "Correct-Horse-Battery-42", max_length = 255)]
+    password: String,
+}
+
+impl ReusedPasswordView {
+    #[must_use]
+    pub const fn user_id(&self) -> u64 {
+        self.user_id
+    }
+
+    #[must_use]
+    pub fn password(&self) -> &str {
+        &self.password
+    }
+}
+
+impl Validate for ReusedPasswordView {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_opaque("password", &self.password, MAX_PASSWORD_LENGTH)
+    }
+}
+
+/// Whether the password was used recently by the account.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct PasswordReuseView {
+    /// `true` when the password is the current one or one of the five previous ones.
+    #[schema(example = false)]
+    pub reused: bool,
+}
+
 /// The account to invite.
 #[derive(Deserialize, Serialize, ToSchema)]
 pub struct InviteAccountView {
