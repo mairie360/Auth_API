@@ -18,6 +18,7 @@ use utoipa::OpenApi;
     components(schemas(
         crate::endpoints::v1::auth::enrolment::passkey::PasskeyRegisterOptionsView,
         super::passkeys::view::PasskeyRegisterView,
+        super::passkeys::view::PasskeyReverificationView,
         super::passkeys::view::PasskeyRenameView,
         super::passkeys::view::PasskeyView,
         crate::database::security_alerts::SecurityAlert

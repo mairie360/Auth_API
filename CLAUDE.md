@@ -73,6 +73,10 @@ embedding the code:
   answers the argon2id hash to store (`400` naming the rule otherwise);
 - `POST /internal/v1/passwords/verify {user_id, password}` answers `{valid}` (`false` for an account
   without a password, `404` for an unknown or archived account); the caller keeps its own rate limit;
+- `POST /internal/v1/passwords/reused {user_id, password}` answers `{reused}`: whether the
+  password is the current one or one of the five previous ones (`password_history`, MAIR-1416);
+  the business API refuses its voluntary change with the same `409 password_reused` (`404` for an
+  unknown or archived account);
 - `POST /internal/v1/invitations {user_id}` e-mails the invitation of the account (`204`, `404`
   unknown or archived, `502` when the e-mail is refused: no token is left behind, call again).
 
@@ -364,7 +368,7 @@ wrong). Routes: public `POST /auth/passkey/options` (challenge, no account named
 `POST /auth/passkey/setup/options` + `POST /auth/passkey/setup` (mandatory enrolment by passkey: the `2fa_setup_required` token is the credential, the ceremony is kept per account, a refused answer counts like a wrong code and the token is burnt at the fifth, success spends the token, opens the session like `login`, sends the security e-mail and issues no backup codes), `POST /auth/passkey` (identifies the account by the passkey, checks the handle belongs to it, verifies origin / `rpId` /
 signature / counter, moves the counter forward, opens the session exactly like `login`; **every** refusal is the same
 `401`, an unknown or archived account included); authenticated `GET /user/me/passkeys/` (never the key),
-`POST /user/me/passkeys/options/`, `POST /user/me/passkeys/` (label + answer, `201`), `PATCH /user/me/passkeys/{id}/` (
+`POST /user/me/passkeys/options/` (MAIR-1286: the body must carry exactly one proof that the agent owns the account, `current_password` or a second-factor `code` under the policy; `400` without, `422` when wrong (`403` stays the policy refusal), so a session JWT alone never adds a passkey; the password check spends `password_check_per_user`), `POST /user/me/passkeys/` (label + answer, `201`), `PATCH /user/me/passkeys/{id}/` (
 `{label}`, `200` with the passkey, no e-mail; the Login screen registers first, then saves the name the agent keeps, the manager by
 default) and `DELETE /user/me/passkeys/{id}/` (own passkeys only, another account's is `404`). A passkey is a complete sign-in (it counts as both factors, so it
 satisfies a mandatory policy); The name of the manager (`user_passkeys.provider`, Database 3.10.0) is deduced at registration from the AAGUID of the attestation object (`passkey_managers.rs`: CBOR `authData`, table = the community list `passkey-authenticator-aaguids`, names as published; an all-zero, absent or unknown AAGUID gives `null`) and returned as `provider` by the registration and the list, so the front can offer it as the name of the passkey. The password sign-ins (`POST /auth/login` and `/auth/login/2fa`) also answer `passkey_offer: { allowed, registered }` (not `passkey`: the GDPR contract check refuses response fields named after the credentials column `user_passkeys.passkey`) (`allowed` = relying party configured and policy accepts passkeys, `registered` = the account has one) so the login screen can propose a passkey; a failed lookup reads as nothing to propose and never blocks the sign-in, and a sign-in by passkey carries no `passkey_offer` field. `passkey_allowed = false` answers `403` on every passkey route. Adding or removing one sends
@@ -419,6 +423,14 @@ so a role change reaches the JWT at the next refresh only. The BFFs read the rol
 Argon2: hash and verify passwords through `crate::passwords::{hash, verify}`, which run on actix's
 blocking pool (`web::block`), never by calling `mairie360_api_lib::password::{hash_password, verify_password}` from a
 handler: inline, each hash blocks the worker thread and every request queued on it.
+
+Recent passwords (MAIR-1416, `password_reuse.rs`): `force_change_password` and `reset_password`
+compare the new password with the current one and the five previous hashes of
+`password_history` (Database: filled and trimmed by a trigger on `users.password`, `auth_api` only
+reads it) inside the transaction that writes it, after the identity check locked the row. A match
+answers `409 text/plain` `password_reused: this password was used recently, choose a new one.`
+and rolls back before the one-time token or the reset link is spent. A history that cannot be read
+is a `500`, never "not reused".
 
 Security knobs, all optional:
 
@@ -477,10 +489,13 @@ API:
 ## CI
 
 `.github/workflows/cicd.yml` delegates to the reusable `mairie360/CICD` workflow (`APIs_cicd.yml`) on every
-push, with no input other than the package name and the CICD version. The `uses:` is pinned by release tag (the org
-Renovate preset sets `pinDigests: false`; no SHA pin, `tests/mair_685_auto_approve.rs` checks the tag), `cicd_version` carries the same tag, and Renovate bumps both in one `mairie360/CICD` group; only
+push, with no input other than the package name and the CICD version. Every mairie360/CICD reference (`uses:`,
+`cicd_version`, the `actions/` checkout of the nightly gates) is pinned by commit SHA with its release tag in a comment
+(`@<sha> # vX.Y.Z`, MAIR-1304, `tests/mair_1304_cicd_sha_pins.rs`): a moved tag cannot change what runs with this
+repository's secrets. `cicd_version` carries the same SHA as `uses:` (`tests/mair_771_cicd_version.rs`), and Renovate
+bumps SHA and comment together in one `mairie360/CICD` group (custom manager of `renovate.json` for the inputs); only
 the two secrets the workflow declares are passed (no `secrets: inherit`). Both Dockerfiles build on the template's
-Rust toolchain pinned by digest, with `--locked` and a dependency-cache layer; the staging gates of `promote-staging.yml` run the three `*_test.sh` scripts with `IMAGE_REF` set to the `dev-<sha>` image published by `release-dev` (newman, no Postman account involved). `auto-approve.yml` calls the reusable auto-approval of mairie360/CICD (same tag on `uses:` and `cicd_version`), which approves a Renovate PR only while Renovate alone wrote and pushed it and takes the approval back after any other push; `pull-requests: write` only (`tests/mair_685_auto_approve.rs`).
+Rust toolchain pinned by digest, with `--locked` and a dependency-cache layer; the staging gates of `promote-staging.yml` run the three `*_test.sh` scripts with `IMAGE_REF` set to the `dev-<sha>` image published by `release-dev` (newman, no Postman account involved). `auto-approve.yml` calls the reusable auto-approval of mairie360/CICD (same SHA on `uses:` and `cicd_version`), which approves a Renovate PR only while Renovate alone wrote and pushed it and takes the approval back after any other push; `pull-requests: write` only (`tests/mair_685_auto_approve.rs`).
 
 ## Pull request reviewers
 
