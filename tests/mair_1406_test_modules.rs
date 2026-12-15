@@ -158,8 +158,8 @@ fn mair_1406_every_operation_belongs_to_exactly_one_module() {
 #[test]
 fn mair_1406_zap_module_specs_add_up_to_the_contract() {
     let spec = contract();
-    let dir: PathBuf = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("mair-1406-zap-{}", std::process::id()));
+    // Outside the worktree whatever `--target-dir` is: the listing test compares `git status`.
+    let dir: PathBuf = std::env::temp_dir().join(format!("mair-1406-zap-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temporary directory");
     let spec_file = dir.join("openapi.json");
     std::fs::write(&spec_file, spec.to_string()).expect("contract written");
