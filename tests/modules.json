@@ -1,0 +1,19 @@
+{
+  "login": [
+    "/health",
+    "/ready",
+    "/api/v1/auth"
+  ],
+  "2fa": [
+    "/api/v1/auth/2fa",
+    "/api/v1/auth/login/2fa"
+  ],
+  "passkeys": [
+    "/api/v1/auth/passkey",
+    "/api/v1/user/me/passkeys"
+  ],
+  "sessions": [
+    "/api/v1/sessions",
+    "/api/v1/user/me/security-alert"
+  ]
+}
