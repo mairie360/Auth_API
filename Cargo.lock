@@ -2688,8 +2688,9 @@ dependencies = [
 
 [[package]]
 name = "mairie360_api_lib"
-version = "7.0.0"
-source = "git+https://github.com/mairie360/API_lib?branch=mair-1290-atomic-redis-counters#4db7d6c7139b5c519736e4f55069fbf562bf3d42"
+version = "7.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96fe640f7a84a5bf920b08382764562a4734ce55541818fe3c4db3eec72cb8c0"
 dependencies = [
  "actix-web",
  "anyhow",
@@ -2700,6 +2701,7 @@ dependencies = [
  "deadpool-redis",
  "futures-util",
  "governor",
+ "ipnet",
  "jsonwebtoken",
  "libc",
  "opentelemetry",
@@ -3895,10 +3897,11 @@ dependencies = [
 
 [[package]]
 name = "resend-rs"
-version = "0.37.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "723538d4e917b9e6f9d5c6e0ab63ffed6974f89438a3b8ec663b048d851563bc"
+checksum = "8789492d60b1e8dabf5a4ccfcc0726f587fbd1f586684858e2ddb7022989d051"
 dependencies = [
+ "base64 0.23.1",
  "ecow",
  "futures-timer",
  "getrandom 0.4.3",
