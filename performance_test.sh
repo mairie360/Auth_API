@@ -27,10 +27,18 @@ source ./stack_secrets.sh || exit 1
 # .github/workflows/cicd.yml (override with CICD_VERSION, e.g. a branch not released yet).
 CICD_DIR="cicd-repo"
 if [ ! -f "$CICD_DIR/tests/k6/coverage.js" ]; then
-    CICD_VERSION="${CICD_VERSION:-$(sed -n 's/^[[:space:]]*cicd_version:[[:space:]]*\([^[:space:]#]*\).*/\1/p' .github/workflows/cicd.yml | head -n 1)}"
+    CICD_VERSION="${CICD_VERSION:-$(sed -n 's/^[[:space:]]*cicd_version:[[:space:]]*"\{0,1\}\([^[:space:]#"]*\).*/\1/p' .github/workflows/cicd.yml | head -n 1)}"
     echo "==> Fetching mairie360/CICD $CICD_VERSION into $CICD_DIR/..."
     rm -rf "$CICD_DIR"
-    git clone --quiet --depth 1 --branch "$CICD_VERSION" https://github.com/mairie360/CICD "$CICD_DIR" || exit 1
+    # A commit SHA (how cicd.yml pins mairie360/CICD, MAIR-1304) is fetched as is; a tag or a branch
+    # (CICD_VERSION override) is cloned.
+    if [[ "$CICD_VERSION" =~ ^[0-9a-f]{40}$ ]]; then
+        { git init --quiet "$CICD_DIR" \
+            && git -C "$CICD_DIR" fetch --quiet --depth 1 https://github.com/mairie360/CICD "$CICD_VERSION" \
+            && git -C "$CICD_DIR" checkout --quiet FETCH_HEAD; } || exit 1
+    else
+        git clone --quiet --depth 1 --branch "$CICD_VERSION" https://github.com/mairie360/CICD "$CICD_DIR" || exit 1
+    fi
 fi
 
 # Same CPUs as the CI runner (MAIR-474): ubuntu-latest gives 4 vCPU to the API, Postgres, Redis
