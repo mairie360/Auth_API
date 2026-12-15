@@ -15,6 +15,15 @@
 // A third scenario, `login_rush`, replays the morning rush: up to LOGIN_RUSH_RATE password logins
 // per second (argon2, CPU bound) on accounts created in setup(), alongside the two others.
 //
+// One module at a time (MAIR-1406): `K6_MODULE` names a module of `tests/modules.json` (mounted as
+// MODULES_FILE), which gives each path of the spec to one module (longest prefix). The spec, the
+// handlers and the coverage gate are then narrowed to that module's operations, and the scenarios
+// left without an operation are dropped; `login_rush` and its setup() accounts belong to the
+// module of `POST /api/v1/auth/login`. performance_test.sh runs the modules one after the other on
+// a fresh stack (the staging promotion one per job); without `K6_MODULE` everything runs together.
+// Each handler stays self-contained in its module: the sign-in steps it needs before its own
+// request (account, login, second factor, policy) go through `fixture()`, outside the coverage.
+//
 // This API creates no account: the fixtures that need one (creation, archiving, enrolment of a
 // second factor, e-mail change request, policy) go to the business API of the stack (`CORE_URL`),
 // with the admin JWT. The authentication flows then run end to end on the API under test: login
@@ -49,6 +58,9 @@ const AUTH = { Authorization: `Bearer ${TOKEN}` };
 
 const FIRST_PASSWORD = 'MotDePasse!123';
 const PASSWORD = 'NouveauMotDePasse!123';
+// A reset must choose a password the account never had (MAIR-1416: the current one and the five
+// previous ones answer 409 password_reused).
+const RESET_PASSWORD = 'AutreMotDePasse!456';
 const DEVICE = 'k6 load test';
 
 // p(95) latency budget of each family of operations, in ms (reference machine).
@@ -232,6 +244,38 @@ function resetToken(email, variable = 'RESET_URL') {
 
 const spec = loadSpec();
 
+/** Module name to path prefixes (`tests/modules.json`), the same map the ZAP scan narrows with. */
+const OWNERSHIP = JSON.parse(open(__ENV.MODULES_FILE || '/modules.json'));
+/** The module to run alone, or every module without `K6_MODULE`. */
+const ONLY = __ENV.K6_MODULE || '';
+if (ONLY && !OWNERSHIP[ONLY]) {
+  throw new Error(`Unknown K6_MODULE ${ONLY}: ${Object.keys(OWNERSHIP).join(', ')}`);
+}
+
+/** The module whose longest prefix matches `path` on a segment boundary, or `null`. */
+function ownerOf(path) {
+  let best = null;
+  let bestLength = -1;
+  for (const name of Object.keys(OWNERSHIP)) {
+    for (const prefix of OWNERSHIP[name]) {
+      const matches = path === prefix || path.startsWith(`${prefix.replace(/\/$/, '')}/`);
+      if (matches && prefix.length > bestLength) {
+        best = name;
+        bestLength = prefix.length;
+      }
+    }
+  }
+  return best;
+}
+
+const orphans = Object.keys(spec.paths).filter((path) => ownerOf(path) === null);
+if (orphans.length > 0) {
+  throw new Error(`Paths of no module in tests/modules.json: ${orphans.join(', ')}`);
+}
+
+/** Whether the operations of `path` run: every path without `K6_MODULE`, else the module's own. */
+const runs = (path) => !ONLY || ownerOf(path) === ONLY;
+
 const readHandlers = {
   'GET /health': ({ request }) => check(request(), { 'health 200': (r) => r.status === 200 }),
   'GET /ready': ({ request }) => check(request(), { 'ready 200': (r) => r.status === 200 }),
@@ -316,7 +360,7 @@ const writeHandlers = {
     const account = activeAccount('reset');
     fixture('POST', '/api/v1/auth/forgot_password', { email: account.email });
     const res = request({
-      body: { token: resetToken(account.email), new_password: FIRST_PASSWORD, device_info: DEVICE },
+      body: { token: resetToken(account.email), new_password: RESET_PASSWORD, device_info: DEVICE },
     });
     check(res, { 'reset password 200': (r) => r.status === 200 && !!r.headers.Authorization });
     if (res.status === 200) {
@@ -515,78 +559,104 @@ const policyHandlers = {
   },
 };
 
-const reads = createCoverage(readHandlers, {
-  spec: specSubset(
-    spec,
-    (method, path) => READ_METHODS.includes(method) && !isPolicy(method, path),
-  ),
-});
-const policyCoverage = createCoverage(policyHandlers, {
-  spec: specSubset(spec, (method, path) => isPolicy(method, path)),
-});
-const writes = createCoverage(writeHandlers, {
-  spec: specSubset(spec, (method, path) => !READ_METHODS.includes(method) && !isPolicy(method, path)),
-});
+/**
+ * The coverage of the `handlers` that run over the operations that run and `keep` accepts, `null`
+ * when the module has none of them (its scenario is then dropped). An operation without a handler,
+ * or a handler of no operation, still makes `createCoverage` abort the run.
+ */
+function coverageOf(handlers, keep) {
+  const subset = specSubset(spec, (method, path) => runs(path) && keep(method, path));
+  const own = {};
+  for (const key of Object.keys(handlers)) {
+    if (runs(key.slice(key.indexOf(' ') + 1))) own[key] = handlers[key];
+  }
+  if (Object.keys(subset.paths).length === 0) {
+    const unused = Object.keys(own);
+    if (unused.length > 0) throw new Error(`Handlers of no operation of the contract: ${unused.join(', ')}`);
+    return null;
+  }
+  return createCoverage(own, { spec: subset });
+}
+
+const reads = coverageOf(readHandlers, (method, path) => READ_METHODS.includes(method) && !isPolicy(method, path));
+const policyCoverage = coverageOf(policyHandlers, (method, path) => isPolicy(method, path));
+const writes = coverageOf(writeHandlers, (method, path) => !READ_METHODS.includes(method) && !isPolicy(method, path));
+/** Any of the coverages: they share the counters the coverage thresholds read. */
+const anyCoverage = reads || writes || policyCoverage;
+if (!anyCoverage) throw new Error(`No operation to run: check K6_MODULE (${ONLY})`);
+/** The morning rush loads the password login: it runs with the module of that operation. */
+const RUSH = runs('/api/v1/auth/login');
 
 /** One `p(95)` threshold per operation (`op` tag) of `coverage`. */
 function latencyThresholds(coverage, budgetMs) {
   const thresholds = {};
+  if (!coverage) return thresholds;
   for (const operation of coverage.operations) {
     thresholds[`http_req_duration{op:${operation.op}}`] = [`p(95)<${budgetMs}`];
   }
   return thresholds;
 }
 
+const scenarios = {};
+if (reads) {
+  scenarios.reads = {
+    executor: 'ramping-vus',
+    exec: 'readScenario',
+    stages: [
+      { duration: '30s', target: Math.ceil(PROFILE.readVus / 2) }, // Ramp up
+      { duration: '30s', target: PROFILE.readVus },
+      { duration: '2m', target: PROFILE.readVus }, // Hold
+      { duration: '20s', target: 0 }, // Ramp down
+    ],
+  };
+}
+if (writes) {
+  scenarios.writes = {
+    executor: 'constant-vus',
+    exec: 'writeScenario',
+    vus: PROFILE.writeVus,
+    duration: '3m20s',
+  };
+}
+if (RUSH) {
+  scenarios.login_rush = {
+    executor: 'ramping-arrival-rate',
+    exec: 'loginRushScenario',
+    startRate: 0,
+    timeUnit: '1s',
+    preAllocatedVUs: 50,
+    maxVUs: 200,
+    stages: [
+      { duration: '30s', target: LOGIN_RUSH_RATE }, // Agents arrive
+      { duration: '1m', target: LOGIN_RUSH_RATE }, // Peak
+      { duration: '20s', target: 0 },
+    ],
+    startTime: '1m', // Once the reads reach their peak
+  };
+}
+if (policyCoverage) {
+  // MAIR-808: alone, once everything else is over (the policy makes every login answer 202); at
+  // once when the module has nothing else to run.
+  scenarios.policy = {
+    executor: 'shared-iterations',
+    exec: 'policyScenario',
+    vus: 1,
+    iterations: 1,
+    startTime: Object.keys(scenarios).length > 0 ? '3m30s' : '0s',
+    maxDuration: '1m',
+  };
+}
+
 export const options = {
   // setup() creates the LOGIN_RUSH_ACCOUNTS accounts (four argon2 hashes each).
   setupTimeout: '3m',
-  scenarios: {
-    reads: {
-      executor: 'ramping-vus',
-      exec: 'readScenario',
-      stages: [
-        { duration: '30s', target: Math.ceil(PROFILE.readVus / 2) }, // Ramp up
-        { duration: '30s', target: PROFILE.readVus },
-        { duration: '2m', target: PROFILE.readVus }, // Hold
-        { duration: '20s', target: 0 }, // Ramp down
-      ],
-    },
-    writes: {
-      executor: 'constant-vus',
-      exec: 'writeScenario',
-      vus: PROFILE.writeVus,
-      duration: '3m20s',
-    },
-    // MAIR-808: alone, once everything else is over (the policy makes every login answer 202).
-    policy: {
-      executor: 'shared-iterations',
-      exec: 'policyScenario',
-      vus: 1,
-      iterations: 1,
-      startTime: '3m30s',
-      maxDuration: '1m',
-    },
-    login_rush: {
-      executor: 'ramping-arrival-rate',
-      exec: 'loginRushScenario',
-      startRate: 0,
-      timeUnit: '1s',
-      preAllocatedVUs: 50,
-      maxVUs: 200,
-      stages: [
-        { duration: '30s', target: LOGIN_RUSH_RATE }, // Agents arrive
-        { duration: '1m', target: LOGIN_RUSH_RATE }, // Peak
-        { duration: '20s', target: 0 },
-      ],
-      startTime: '1m', // Once the reads reach their peak
-    },
-  },
+  scenarios,
   thresholds: {
-    ...reads.thresholds, // every operation exercised, no handler error (shared counters)
+    ...anyCoverage.thresholds, // every operation exercised, no handler error (shared counters)
     ...latencyThresholds(reads, READ_BUDGET_MS),
     ...latencyThresholds(writes, WRITE_BUDGET_MS),
     ...latencyThresholds(policyCoverage, WRITE_BUDGET_MS),
-    'http_req_duration{op:login_rush}': [`p(95)<${LOGIN_RUSH_BUDGET_MS}`],
+    ...(RUSH ? { 'http_req_duration{op:login_rush}': [`p(95)<${LOGIN_RUSH_BUDGET_MS}`] } : {}),
     // The login rush must not be shed: every arrival gets a VU.
     dropped_iterations: ['count==0'],
     // Strict (MAIR-474): one unexpected error, wrong status or missing seeded row fails the run.
@@ -599,7 +669,7 @@ export const options = {
 /** Login rush: active accounts, created through the business API. */
 export function setup() {
   const rushAccounts = [];
-  for (let i = 0; i < LOGIN_RUSH_ACCOUNTS; i += 1) {
+  for (let i = 0; RUSH && i < LOGIN_RUSH_ACCOUNTS; i += 1) {
     rushAccounts.push(activeAccount('rush'));
   }
   return { rushAccounts };

@@ -220,7 +220,7 @@ services:
 
   # Fake Resend API (MAIR-522): records the e-mails the API sends (tests/fake-resend/README.md).
   fake-resend:
-    image: wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
+    image: wiremock/wiremock:3.13.3@sha256:69813a9bda7dc3b9761d009a93bc7ea1cd716d148eb0616572faba9b6cc079a3
     container_name: mairie360-fake-resend
     restart: always
     command: ["--port", "8080", "--global-response-templating", "--max-request-journal-entries", "10000"]
@@ -242,11 +242,18 @@ services:
       - ./load-test.js:/load-test.js:ro
       - ./cicd-repo/tests/k6/coverage.js:/coverage.js:ro
       - openapi-spec:/spec:ro
+      # Module ownership of the paths (MAIR-1406): with K6_MODULE, load-test.js runs and checks
+      # the coverage of that module's operations only.
+      - ./tests/modules.json:/modules.json:ro
     command: ["run", "/load-test.js"]
     environment:
       - BASE_URL=http://auth:3000
       - CORE_URL=http://core:3000
       - OPENAPI_SPEC=/spec/openapi.json
+      - MODULES_FILE=/modules.json
+      # One module of tests/modules.json (performance_test.sh runs them one after the other, the
+      # staging promotion one per job); empty runs every module together.
+      - K6_MODULE=${K6_MODULE:-}
       - FAKE_RESEND_URL=http://fake-resend:8080
       # Admin JWT signed with this run's Ed25519 key (stack_secrets.sh, MAIR-428, MAIR-680).
       - JWT=${ADMIN_JWT:?ADMIN_JWT must be set, run performance_test.sh}

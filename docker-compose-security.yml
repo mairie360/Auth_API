@@ -156,7 +156,7 @@ services:
 
   # Fake Resend API (MAIR-522): records the e-mails the API sends (tests/fake-resend/README.md).
   fake-resend:
-    image: wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
+    image: wiremock/wiremock:3.13.3@sha256:69813a9bda7dc3b9761d009a93bc7ea1cd716d148eb0616572faba9b6cc079a3
     container_name: mairie360-fake-resend
     restart: always
     command: ["--port", "8080", "--global-response-templating", "--max-request-journal-entries", "10000"]
@@ -193,7 +193,21 @@ services:
       - ./.zap/rules.tsv:/zap/wrk/rules.tsv:ro
       # OpenAPI coverage gate (MAIR-194), from the CICD checkout (see security_test.sh).
       - ./cicd-repo/tests/zap/zap_hooks.py:/zap/wrk/zap_hooks.py:ro
-    # -t: the spec the API serves itself (utoipa), so ZAP imports every operation.
+      # One module per scan (MAIR-1406): the contract is narrowed to the module before ZAP imports it.
+      - ./tests/zap/scan_module.sh:/zap/wrk/scan_module.sh:ro
+      - ./tests/zap/module_spec.py:/zap/wrk/module_spec.py:ro
+      - ./tests/modules.json:/zap/wrk/modules.json:ro
+    # Writable work directory: the narrowed contract is written next to the mounted files.
+    tmpfs:
+      - /zap/wrk:mode=1777
+    environment:
+      ZAP_MODULE: ${ZAP_MODULE:?ZAP_MODULE must be set, run ./security_test.sh}
+      SPEC_URL: http://auth:3000/api-docs/openapi.json
+      # The coverage hook reads the same narrowed contract; the target being a file, it is told
+      # where the scanned service is.
+      OPENAPI_COVERAGE_BASE_URL: http://auth:3000
+    # scan_module.sh: narrows the spec the API serves itself (utoipa) to the paths of ZAP_MODULE
+    #   (tests/modules.json), then runs zap-api-scan.py -t on that file with the arguments below.
     # -O: the spec's `servers` (localhost:3000, development.mairie360.fr) are unreachable from
     #   this container; send every imported request to the `auth` service instead.
     # -c rules.tsv: informational alerts are set to IGNORE; any other alert (WARN/FAIL) makes
@@ -202,16 +216,15 @@ services:
     #   with this run's Ed25519 key by stack_secrets.sh) on every request, so the authenticated
     #   routes, /api/v1/admin/** included, are scanned instead of answering 401.
     # --hook zap_hooks.py: OpenAPI coverage gate (mairie360/CICD tests/zap). After the scan it maps
-    #   every request ZAP sent to an operation of the spec and exits 1 when an operation was never
+    #   every request ZAP sent to an operation of the module's spec and exits 1 when one was never
     #   reached, or when an operation that requires `jwt` only got 401/403.
     # -silent: no add-on update check or telemetry at daemon start (it can hang the scan with
     #   "Failed to connect to ZAP after 600 seconds").
     # -z is split with shlex: 'Bearer <jwt>' must stay quoted, otherwise ZAP only receives
     #   "Bearer" and the token is read as a file name.
     command:
-      - zap-api-scan.py
-      - -t
-      - http://auth:3000/api-docs/openapi.json
+      - sh
+      - /zap/wrk/scan_module.sh
       - -f
       - openapi
       - -O

@@ -3,6 +3,7 @@ use crate::database::auth::unset_first_connection::UnsetFirstConnectionQueryView
 use crate::endpoints::password_identity::{self, IdentityChanges, IdentityCheckError};
 use crate::endpoints::v1::auth::force_change_password::view::ForceChangePasswordView;
 use crate::endpoints::validation::ValidatedJson;
+use crate::password_reuse::{self, ReuseCheckError, PASSWORD_REUSED_MESSAGE};
 use crate::passwords;
 use crate::rate_limit::{ip_key, too_many_requests_response, RateLimits};
 use crate::session_revocation::{publish_revoked_sessions, revoke_all_user_sessions_in};
@@ -19,6 +20,8 @@ enum ForceChanhePasswordError {
     /// The new password breaks the identity rule (MAIR-757); the text names it.
     Rejected(String),
     Forbidden,
+    /// The new password is the current one or a recent one (MAIR-1416): the token is kept.
+    Reused,
     TooManyRequests(u64),
     Unauthorized,
 }
@@ -33,6 +36,7 @@ impl std::fmt::Display for ForceChanhePasswordError {
             Self::Forbidden => {
                 write!(f, "Unknown user token")
             }
+            Self::Reused => f.write_str(PASSWORD_REUSED_MESSAGE),
             Self::TooManyRequests(_) => write!(f, "Too many requests, please try again later."),
             Self::Unauthorized => {
                 write!(f, "Unauthorized")
@@ -47,6 +51,7 @@ impl ResponseError for ForceChanhePasswordError {
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::Rejected(_) => StatusCode::BAD_REQUEST,
+            Self::Reused => StatusCode::CONFLICT,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
         }
@@ -55,6 +60,9 @@ impl ResponseError for ForceChanhePasswordError {
     fn error_response(&self) -> HttpResponse {
         if let Self::TooManyRequests(retry_after) = self {
             return too_many_requests_response(*retry_after);
+        }
+        if matches!(self, Self::Reused) {
+            return password_reuse::reused_response();
         }
         HttpResponse::build(self.status_code()).body(self.to_string())
     }
@@ -107,6 +115,16 @@ async fn change_password(
     )
     .await
     .map_err(identity_error)?;
+    // Compared on the locked row with the passwords the write replaces (MAIR-1416). A refusal rolls
+    // the transaction back before anything is written, and the token is only spent after the commit.
+    match password_reuse::is_reused_in(&mut tx, user_id, new_password).await {
+        Ok(false) => {}
+        Ok(true) => return Err(ForceChanhePasswordError::Reused),
+        Err(ReuseCheckError::UnknownUser) => return Err(ForceChanhePasswordError::Forbidden),
+        Err(ReuseCheckError::Database(_) | ReuseCheckError::Verification) => {
+            return Err(ForceChanhePasswordError::DatabaseError)
+        }
+    }
     let changed: i64 = tx
         .fetch_scalar(&UnsetFirstConnectionQueryView::pending_only(
             user_id,
@@ -213,6 +231,13 @@ async fn consume_first_connection_token(state: &AppState, token: &str, user_id: 
             example = json!("Unknown user token")
         ),
         (
+            status = 409,
+            description = "The new password is the current password or one of the five previous ones of the account. Nothing is changed and the first-connection token stays usable: send another password.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("password_reused: this password was used recently, choose a new one.")
+        ),
+        (
             status = 429,
             description = "Too many requests from this client address. The `Retry-After` header gives the number of seconds to wait.",
             body = String,
@@ -224,7 +249,7 @@ async fn consume_first_connection_token(state: &AppState, token: &str, user_id: 
         ),
         (
             status = 500,
-            description = "Database failure while storing the password.",
+            description = "Database failure while storing the password, or while reading the previous passwords it is compared with.",
             body = String,
             content_type = "text/plain",
             example = json!("An error occurred while accessing the database.")

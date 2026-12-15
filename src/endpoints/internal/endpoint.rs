@@ -1,6 +1,6 @@
 use super::view::{
-    HashPasswordView, InviteAccountView, PasswordHashView, PasswordVerificationView,
-    VerifyPasswordView,
+    HashPasswordView, InviteAccountView, PasswordHashView, PasswordReuseView,
+    PasswordVerificationView, ReusedPasswordView, VerifyPasswordView,
 };
 use crate::database::auth::invitation_recipient::{
     InvitationRecipient, InvitationRecipientQueryView,
@@ -11,6 +11,7 @@ use crate::emails::{invite_account, AccountEmails, InviteError};
 use crate::endpoints::db_error::{self, DbFailure};
 use crate::endpoints::v1::auth::login::endpoint::is_password_valid;
 use crate::endpoints::validation::ValidatedJson;
+use crate::password_reuse::{self, ReuseCheckError};
 use crate::passwords;
 use actix_web::http::StatusCode;
 use actix_web::{post, web, HttpResponse, Responder, ResponseError};
@@ -21,7 +22,7 @@ use mairie360_api_lib::state::AppState;
 pub enum InternalError {
     /// No non-archived account has this id.
     UnknownAccount,
-    /// The password could not be hashed.
+    /// The password could not be hashed, or a stored hash could not be verified.
     Hash,
     /// The invitation token could not be stored.
     Token,
@@ -190,6 +191,75 @@ pub async fn verify_password(
         None => false,
     };
     Ok(HttpResponse::Ok().json(PasswordVerificationView { valid }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/passwords/reused",
+    summary = "Tell the business API whether a new password was used recently",
+    description = "Compares the password with the current password of the account and with its \
+                   five previous ones (Database's `password_history`, MAIR-1416). The business \
+                   API calls it before the voluntary password change and refuses a reused password \
+                   with `409 password_reused`. An account without a password only compares the \
+                   history. The password is never stored nor logged here.",
+    request_body = ReusedPasswordView,
+    params(("X-Internal-Token" = String, Header, description = "Service secret.")),
+    responses(
+        (status = 200, description = "Result of the comparison.", body = PasswordReuseView),
+        (
+            status = 400,
+            description = "Malformed body.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("Invalid `password`: must be at most 255 characters")
+        ),
+        (
+            status = 401,
+            description = "Missing or invalid service secret.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("Missing or invalid service token.")
+        ),
+        (
+            status = 404,
+            description = "Unknown or archived account.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("Account not found.")
+        ),
+        (
+            status = 500,
+            description = "Database error, or a stored hash that could not be verified. Never read it as \"not reused\".",
+            body = String,
+            content_type = "text/plain",
+            example = json!("An error occurred while accessing the database.")
+        ),
+        (
+            status = 503,
+            description = "The instance has no service secret, or the database is unavailable.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("Internal routes are not configured.")
+        )
+    ),
+    tag = "Internal"
+)]
+#[post("/passwords/reused")]
+pub async fn reused_password(
+    payload: ValidatedJson<ReusedPasswordView>,
+    state: web::Data<AppState>,
+) -> Result<impl Responder, InternalError> {
+    let payload = payload.0;
+    let reused =
+        password_reuse::is_reused(state.get_smart_db(), payload.user_id(), payload.password())
+            .await
+            .map_err(|e| match e {
+                ReuseCheckError::UnknownUser => InternalError::UnknownAccount,
+                ReuseCheckError::Database(DbFailure::Unavailable) => InternalError::Unavailable,
+                ReuseCheckError::Database(_) => InternalError::Database,
+                ReuseCheckError::Verification => InternalError::Hash,
+            })?;
+    Ok(HttpResponse::Ok().json(PasswordReuseView { reused }))
 }
 
 #[utoipa::path(
