@@ -106,7 +106,8 @@ async fn reverify(
                    keyboard owns the account, the current password (`current_password`) or a \
                    second-factor code (`code`: TOTP, or an unused backup code when the policy \
                    accepts them). The session JWT alone never adds a passkey, even right after a \
-                   sign-in. A wrong proof answers `403` and starts nothing.\n\n\
+                   sign-in. A wrong proof answers `422` and starts nothing (`403` is kept for the \
+                   policy refusal).\n\n\
                    Rate limited per user, like the second-factor codes; a password check also \
                    spends the per-user password budget.",
     request_body(

@@ -2,7 +2,7 @@
 # change what gets built. Same toolchain as API_template (MAIR-427). Builder, runtime and
 # development.Dockerfile share one Debian release (13 "trixie"), so the binary links against the
 # glibc and OpenSSL the runtime image ships (MAIR-741: Debian 12's distroless libssl3 is unpatched).
-FROM rust:1.100-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS builder
+FROM rust:1.100-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
@@ -30,7 +30,7 @@ RUN touch src/main.rs src/lib.rs \
 # `:nonroot` runs as uid/gid 65532. The binary stays owned by root and is only readable and
 # executable by that user: the API never writes to the filesystem (configuration comes from
 # environment variables, state lives in Postgres and Redis), so a read-only root filesystem works.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:532c7a94f9e96ba9db75eb9388f4227751131c7cb0a411d1a8521af4096135de
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 WORKDIR /app
 
 COPY --from=builder --chown=0:0 --chmod=0555 /usr/src/app/target/release/auth_api /app/auth-api
