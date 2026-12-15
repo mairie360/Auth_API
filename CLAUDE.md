@@ -224,6 +224,19 @@ data" section of the PR description answered.
 
 ## Architecture
 
+### Skeleton served by the lib (MAIR-1245)
+
+The template code this API shared with the business API now lives in `mairie360_api_lib`, and the
+modules below are thin re-exports kept so that call sites and tests do not change:
+`endpoints::headers::default_headers` (lib `headers`), `endpoints::db_error::{classify, log,
+DbFailure}` (lib `database::db_failure`), `database::ids` (lib `db_interface::id_*`),
+`passwords::{hash, verify}` (lib `password::{hash_password_async, verify_password_async}`),
+`client_ip` (lib `security::client_ip`), `database::pg_url::build_pg_url`,
+`endpoints::ready::PingQueryView` and the generic part of `endpoints::validation` (error, trait,
+extractors, label / description / opaque / length / control checks). A change to one of them goes
+to API_lib; only this API's own rules (e-mail, phone, password policy) stay in
+`endpoints::validation`.
+
 ### Two parallel trees: `database/` and `endpoints/v1/`
 
 Business logic is split into two mirrored trees under `src/`, one per resource/action:
