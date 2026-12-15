@@ -52,8 +52,11 @@ Both services work on the same Postgres database and the same Redis:
   invitation and forgot-password tokens (`<token>/forgot_password_email`), the first-connection
   token, the session state (`session:<sid>`) and the revocation list (`revoked:<sid>`).
 - **Sessions**: `sessions` rows are written here (sign-in, refresh, `auth/logout`) and by the
-  business API (revocations). Both publish revoked sessions with
-  `session_revocation::publish_revoked_sessions`.
+  business API (revocations). Both publish revoked sessions with the lib's
+  `jwt_manager::publish_revoked_sessions` (wrapped by `session_revocation::publish_revoked_sessions`,
+  MAIR-1292): each write is retried with a growing pause, then logged `[CRITICAL]`. The `active` state the
+  lib caches after a database check lives 60 s at most, so a revocation lost by Redis is ignored for a
+  minute at most. `JWT_REQUIRE_SESSION` (JWTs without `sid` refused) is set by Deploiment in staging and prod.
 - **Second factor and passkeys**: `user_totp`, `user_backup_codes`, `user_passkeys` and
   `two_factor_policy` are read here to sign in and written here only by the mandatory enrolment
   (`/auth/2fa/*`, `/auth/passkey/setup*`, shared code in `src/endpoints/v1/auth/enrolment/`). The
@@ -414,7 +417,10 @@ Both are public and spend `refresh_per_ip`. These two operations were added to
 `tests/fixtures/core_auth_contract.json` on purpose (Core never had them).
 
 Login (`endpoints/v1/auth/login/endpoint.rs`) always checks the password first (archived and
-passwordless accounts answer the same `401`, after the same argon2 work). On a user's first connection a
+passwordless accounts answer the same `401`, after the same argon2 work). Only an argon2id hash is ever
+compared (`is_password_valid`, MAIR-1291): a stored value that is not one (a legacy plaintext password) is
+refused like a wrong password after the same argon2 work, never compared nor migrated; Database clears those
+values and the account goes through the forgotten-password link. On a user's first connection a
 **correct** password returns `412 Precondition Failed` with a one-time token (stored in Redis) instead of
 logging in, forcing a password change via `force_change_password`. On success it issues a JWT
 (`session_jwt::generate_session_jwt`) plus an opaque refresh token: only its SHA-256 digest is stored in

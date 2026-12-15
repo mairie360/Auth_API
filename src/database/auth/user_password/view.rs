@@ -2,7 +2,8 @@ use crate::database::ids::id_to_sql;
 use mairie360_api_lib::database::db_interface::{ApiRequestDto, QueryParam};
 use std::fmt::Display;
 
-/// Stored password (argon2id hash, or a legacy plaintext value) of a non-archived account.
+/// Stored password (an argon2id hash; any other value is refused by the sign-in) of a non-archived
+/// account.
 /// Answers `DbError::NotFound` for an unknown or archived account.
 #[derive(serde::Deserialize)]
 pub struct GetUserPasswordQueryView {

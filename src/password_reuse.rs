@@ -18,6 +18,8 @@ use actix_web::HttpResponse;
 use mairie360_api_lib::password::error::PasswordError;
 use mairie360_api_lib::password::is_hashed;
 use mairie360_api_lib::smart_db::{SmartDatabase, SmartTransaction};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 /// Number of previous passwords a new one is compared with, besides the current one.
 pub const HISTORY_DEPTH: usize = 5;
@@ -47,9 +49,11 @@ pub enum ReuseCheckError {
 
 /// Whether `candidate` is `current` or one of `history`.
 ///
-/// `current` may be a legacy plaintext value (accounts created before the passwords were hashed):
-/// it is compared as the login compares it. Every history entry is an argon2id hash (Database
-/// checks it); anything else is an error rather than a silent "not reused".
+/// `current` may still be a legacy plaintext value (accounts created before the passwords were
+/// hashed): the sign-in refuses it since MAIR-1291, and this check still refuses setting it again,
+/// compared in constant time (SHA-256 of both sides, so the length does not show either). Every
+/// history entry is an argon2id hash (Database checks it); anything else is an error rather than a
+/// silent "not reused".
 ///
 /// # Errors
 ///
@@ -63,7 +67,9 @@ pub async fn matches_any(
         let same = if is_hashed(current) {
             passwords::verify(candidate, current).await?
         } else {
-            candidate == current.trim()
+            let candidate = Sha256::digest(candidate.as_bytes());
+            let current = Sha256::digest(current.trim().as_bytes());
+            candidate.as_slice().ct_eq(current.as_slice()).into()
         };
         if same {
             return Ok(true);
@@ -176,7 +182,7 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn mair_1416_a_legacy_plaintext_current_password_is_compared_as_the_login_does() {
+    async fn mair_1416_a_legacy_plaintext_current_password_is_still_refused() {
         assert!(matches_any(CURRENT, Some(&format!("{CURRENT} ")), &[])
             .await
             .unwrap());

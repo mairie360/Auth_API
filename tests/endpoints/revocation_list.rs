@@ -216,3 +216,16 @@ async fn account_sessions_are_listed_and_published() {
     assert_revoked(&env.redis, first);
     assert_revoked(&env.redis, second);
 }
+
+/// MAIR-1292: when Redis refuses every retry, the publication reports the failure (logged
+/// `[CRITICAL]` by the lib) instead of claiming the sessions are on the revocation list.
+#[tokio::test]
+async fn mair_1292_an_unreachable_redis_reports_the_publication_as_failed() {
+    let unreachable = mairie360_api_lib::redis::redis_interface::Redis::new("redis://127.0.0.1:1");
+    let published = auth_api::session_revocation::publish_revoked_sessions(
+        &unreachable,
+        &[Uuid::new_v4(), Uuid::new_v4()],
+    )
+    .await;
+    assert!(!published);
+}
