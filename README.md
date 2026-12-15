@@ -31,9 +31,15 @@ Swagger UI is served at `/swagger-ui/` where `SWAGGER_ENABLED=true`.
 ```bash
 cargo test               # handler and query tests (Docker: Postgres and Redis testcontainers)
 ./integration_test.sh    # full stack + newman replaying tests/postman/collection.json
-./security_test.sh       # full stack + ZAP scan
-./performance_test.sh    # full stack + k6 (load-test.js)
+./security_test.sh       # full stack + ZAP scan, one module after the other
+./performance_test.sh    # full stack + k6 (load-test.js), one module after the other
+TEST_MODULES=2fa ./security_test.sh   # only the modules named (comma or space separated)
 ```
+
+The ZAP and k6 passes run per module of `tests/modules.json` (`login`, `2fa`, `passkeys`,
+`sessions`), each on a fresh stack with the OpenAPI coverage gate checked on that module's
+operations. `scripts/test-modules.sh <zap|k6>` lists them; the staging promotion runs one job per
+module.
 
 The scripts test the image named by `IMAGE_REF` (the published `dev-<sha>` image in CI); when it is
 empty they build `auth-api:local` from `development.Dockerfile`. The integration, performance and

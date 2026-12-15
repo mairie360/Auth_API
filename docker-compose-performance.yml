@@ -242,11 +242,18 @@ services:
       - ./load-test.js:/load-test.js:ro
       - ./cicd-repo/tests/k6/coverage.js:/coverage.js:ro
       - openapi-spec:/spec:ro
+      # Module ownership of the paths (MAIR-1406): with K6_MODULE, load-test.js runs and checks
+      # the coverage of that module's operations only.
+      - ./tests/modules.json:/modules.json:ro
     command: ["run", "/load-test.js"]
     environment:
       - BASE_URL=http://auth:3000
       - CORE_URL=http://core:3000
       - OPENAPI_SPEC=/spec/openapi.json
+      - MODULES_FILE=/modules.json
+      # One module of tests/modules.json (performance_test.sh runs them one after the other, the
+      # staging promotion one per job); empty runs every module together.
+      - K6_MODULE=${K6_MODULE:-}
       - FAKE_RESEND_URL=http://fake-resend:8080
       # Admin JWT signed with this run's Ed25519 key (stack_secrets.sh, MAIR-428, MAIR-680).
       - JWT=${ADMIN_JWT:?ADMIN_JWT must be set, run performance_test.sh}
