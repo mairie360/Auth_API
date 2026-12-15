@@ -268,6 +268,19 @@ fn bad_request(error: &ValidationError) -> actix_web::Error {
     actix_web::error::ErrorBadRequest(error.to_string())
 }
 
+/// actix-web 4.22 answers `415` when the body is not JSON (no or another `Content-Type`); every
+/// operation documents `400` for it, which actix answered until 4.21. Keep the documented status.
+fn content_type_is_bad_request(error: actix_web::Error) -> actix_web::Error {
+    if matches!(
+        error.as_error::<actix_web::error::JsonPayloadError>(),
+        Some(actix_web::error::JsonPayloadError::ContentType)
+    ) {
+        actix_web::error::ErrorBadRequest(error.to_string())
+    } else {
+        error
+    }
+}
+
 /// `web::Json<T>` followed by [`Validate::validate`]: answers `400` when either fails.
 pub struct ValidatedJson<T>(pub T);
 
@@ -287,7 +300,10 @@ where
     fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
         let json = web::Json::<T>::from_request(req, payload);
         Box::pin(async move {
-            let value = json.await?.into_inner();
+            let value = json
+                .await
+                .map_err(content_type_is_bad_request)?
+                .into_inner();
             value.validate().map_err(|e| bad_request(&e))?;
             Ok(Self(value))
         })
@@ -322,6 +338,48 @@ where
 
 #[cfg(test)]
 mod tests {
+    use actix_web::{http::StatusCode, test as actix_test, web, App, HttpResponse};
+
+    #[derive(serde::Deserialize)]
+    struct Body {
+        #[allow(dead_code)]
+        name: String,
+    }
+
+    impl super::Validate for Body {
+        fn validate(&self) -> Result<(), super::ValidationError> {
+            Ok(())
+        }
+    }
+
+    async fn handler(_: super::ValidatedJson<Body>) -> HttpResponse {
+        HttpResponse::Ok().finish()
+    }
+
+    #[actix_web::test]
+    async fn a_body_that_is_not_json_answers_the_documented_400() {
+        let app = actix_test::init_service(App::new().route("/", web::post().to(handler))).await;
+        for request in [
+            actix_test::TestRequest::post().uri("/"),
+            actix_test::TestRequest::post()
+                .uri("/")
+                .insert_header(("content-type", "text/plain"))
+                .set_payload("name"),
+        ] {
+            let response = actix_test::call_service(&app, request.to_request()).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+        let response = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::post()
+                .uri("/")
+                .set_json(serde_json::json!({ "name": "x" }))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
     #[test]
     fn mair_694_normalize_email_trims_and_lowercases() {
         assert_eq!(
