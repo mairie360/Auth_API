@@ -194,6 +194,25 @@ async fn mair_1416_first_connection_refuses_the_imposed_and_an_old_password_and_
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// An account past its first connection whose first-connection token is still known answers the
+/// documented `401`, even with its current or an old password: the pending first connection is
+/// checked before the reuse, which would answer `409` (main gate of the integration stack).
+#[tokio::test]
+async fn mair_1416_an_account_past_its_first_connection_answers_401_not_409() {
+    let state = state().await;
+    let raw = get_raw_pool(own_db_url().await).await;
+    let app = init_app!(state);
+    let (user, _) = account_with_passwords(&raw, &[OLD, IMPOSED], false).await;
+    let token = first_connection_token(&state, user).await;
+    let before = stored(&raw, user).await;
+
+    for password in [IMPOSED, OLD, NEW] {
+        let (status, _, body) = call!(app, force_change(&token, password));
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{password}: {body}");
+        assert_eq!(stored(&raw, user).await, before, "nothing is written");
+    }
+}
+
 /// Order of the checks: the policy (`400`) before the token (`403`), the token before the reuse
 /// (`409`).
 #[tokio::test]

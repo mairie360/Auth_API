@@ -1,4 +1,5 @@
 use crate::client_ip::client_ip;
+use crate::database::auth::first_connection_pending::FirstConnectionPendingQueryView;
 use crate::database::auth::unset_first_connection::UnsetFirstConnectionQueryView;
 use crate::endpoints::password_identity::{self, IdentityChanges, IdentityCheckError};
 use crate::endpoints::v1::auth::force_change_password::view::ForceChangePasswordView;
@@ -115,6 +116,15 @@ async fn change_password(
     )
     .await
     .map_err(identity_error)?;
+    // An account past its first connection is refused before the passwords are compared: it
+    // answers the documented `401` whatever password is sent, not `409` (MAIR-1416).
+    let pending: bool = tx
+        .fetch_scalar(&FirstConnectionPendingQueryView::locked(user_id))
+        .await
+        .map_err(database_error)?;
+    if !pending {
+        return Err(ForceChanhePasswordError::Unauthorized);
+    }
     // Compared on the locked row with the passwords the write replaces (MAIR-1416). A refusal rolls
     // the transaction back before anything is written, and the token is only spent after the commit.
     match password_reuse::is_reused_in(&mut tx, user_id, new_password).await {
