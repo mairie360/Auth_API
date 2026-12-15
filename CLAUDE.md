@@ -475,10 +475,13 @@ API:
 ## CI
 
 `.github/workflows/cicd.yml` delegates to the reusable `mairie360/CICD` workflow (`APIs_cicd.yml`) on every
-push, with no input other than the package name and the CICD version. The `uses:` is pinned by release tag (the org
-Renovate preset sets `pinDigests: false`; no SHA pin, `tests/mair_685_auto_approve.rs` checks the tag), `cicd_version` carries the same tag, and Renovate bumps both in one `mairie360/CICD` group; only
+push, with no input other than the package name and the CICD version. Every mairie360/CICD reference (`uses:`,
+`cicd_version`, the `actions/` checkout of the nightly gates) is pinned by commit SHA with its release tag in a comment
+(`@<sha> # vX.Y.Z`, MAIR-1304, `tests/mair_1304_cicd_sha_pins.rs`): a moved tag cannot change what runs with this
+repository's secrets. `cicd_version` carries the same SHA as `uses:` (`tests/mair_771_cicd_version.rs`), and Renovate
+bumps SHA and comment together in one `mairie360/CICD` group (custom manager of `renovate.json` for the inputs); only
 the two secrets the workflow declares are passed (no `secrets: inherit`). Both Dockerfiles build on the template's
-Rust toolchain pinned by digest, with `--locked` and a dependency-cache layer; the staging gates of `promote-staging.yml` run the three `*_test.sh` scripts with `IMAGE_REF` set to the `dev-<sha>` image published by `release-dev` (newman, no Postman account involved). `auto-approve.yml` calls the reusable auto-approval of mairie360/CICD (same tag on `uses:` and `cicd_version`), which approves a Renovate PR only while Renovate alone wrote and pushed it and takes the approval back after any other push; `pull-requests: write` only (`tests/mair_685_auto_approve.rs`).
+Rust toolchain pinned by digest, with `--locked` and a dependency-cache layer; the staging gates of `promote-staging.yml` run the three `*_test.sh` scripts with `IMAGE_REF` set to the `dev-<sha>` image published by `release-dev` (newman, no Postman account involved). `auto-approve.yml` calls the reusable auto-approval of mairie360/CICD (same SHA on `uses:` and `cicd_version`), which approves a Renovate PR only while Renovate alone wrote and pushed it and takes the approval back after any other push; `pull-requests: write` only (`tests/mair_685_auto_approve.rs`).
 
 ## Pull request reviewers
 
