@@ -6,9 +6,6 @@ on:
   schedule:
     - cron: "0 20 * * 6"
   workflow_dispatch:
-  # TEMPORARY-TRIGGER (removed before merge): runs the workflow from this branch.
-  push:
-    branches: [mair-1474-mutation-testing]
 
 permissions:
   contents: read
@@ -16,11 +13,9 @@ permissions:
 
 jobs:
   mutation:
-    uses: mairie360/CICD/.github/workflows/mutation_cicd.yml@818173e71e00b871ff9fb7be3185a99f840758b9 # v6.1.4
+    uses: mairie360/CICD/.github/workflows/mutation_cicd.yml@26a530ec00c1c746f7781a23689e9a6c5588a310 # v6.2.0
     with:
-      cicd_version: 818173e71e00b871ff9fb7be3185a99f840758b9 # v6.1.4
+      cicd_version: 26a530ec00c1c746f7781a23689e9a6c5588a310 # v6.2.0
       stack: rust
       shards: 8
       max_parallel: 8
-      # TEMPORARY (removed before merge): the repo test of the CICD pin cannot accept a branch commit.
-      rust_ti_args: "--tests -- --skip mair_771 --skip mair_1302"
