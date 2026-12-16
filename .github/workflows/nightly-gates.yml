@@ -58,7 +58,7 @@ jobs:
     with:
       stack: apis
       package_name: auth-api
-      cicd_version: "2a20afbe788765dd0cbe56dd46cf33f81ba74f53" # v6.2.0
+      cicd_version: "26a530ec00c1c746f7781a23689e9a6c5588a310" # v6.2.0
       sha: ${{ needs.check.outputs.sha }}
       dry_run: true
     secrets:
@@ -74,7 +74,7 @@ jobs:
     with:
       stack: apis
       package_name: auth-api
-      cicd_version: "2a20afbe788765dd0cbe56dd46cf33f81ba74f53" # v6.2.0
+      cicd_version: "26a530ec00c1c746f7781a23689e9a6c5588a310" # v6.2.0
       sha: ${{ needs.check.outputs.sha }}
       dry_run: true
     secrets:
