@@ -1,10 +1,10 @@
 name: Mutation testing
 
-# Weekly mutation run (Thursday, 03:00 UTC) and on demand. It gates nothing: `test-audit` reads
+# Weekly mutation run (one night a week, one or two repositories per night) and on demand. It gates nothing: `test-audit` reads
 # the `mutation-summary` artifact of the latest run.
 on:
   schedule:
-    - cron: "0 3 * * 4"
+    - cron: "0 20 * * 6"
   workflow_dispatch:
   # TEMPORARY-TRIGGER (removed before merge): runs the workflow from this branch.
   push:
@@ -21,5 +21,6 @@ jobs:
       cicd_version: 818173e71e00b871ff9fb7be3185a99f840758b9 # v6.1.4
       stack: rust
       shards: 8
+      max_parallel: 8
       # TEMPORARY (removed before merge): the repo test of the CICD pin cannot accept a branch commit.
       rust_ti_args: "--tests -- --skip mair_771 --skip mair_1302"
