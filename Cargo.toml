@@ -52,7 +52,7 @@ mairie360_api_lib = { version = "7.2.4", features = ["test-utils"] }
 # Same major as mairie360_api_lib: raw connection to read the TTL of the revocation keys in tests.
 redis = "1.0.3"
 # Redis enforcing the chart's ACL in tests (same version as mairie360_api_lib's test_setup).
-testcontainers = "0.28.0"
+testcontainers = "0.29.0"
 serial_test = "4.0.0"
 # access-matrix.yaml (MAIR-288); already in the tree through utoipa's `yaml` feature.
 yaml_serde = "0.10"
