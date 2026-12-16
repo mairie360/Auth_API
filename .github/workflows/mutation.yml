@@ -1,0 +1,21 @@
+name: Mutation testing
+
+# Weekly mutation run (one night a week, one or two repositories per night) and on demand. It gates nothing: `test-audit` reads
+# the `mutation-summary` artifact of the latest run.
+on:
+  schedule:
+    - cron: "0 20 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  mutation:
+    uses: mairie360/CICD/.github/workflows/mutation_cicd.yml@26a530ec00c1c746f7781a23689e9a6c5588a310 # v6.2.0
+    with:
+      cicd_version: 26a530ec00c1c746f7781a23689e9a6c5588a310 # v6.2.0
+      stack: rust
+      shards: 8
+      max_parallel: 8
