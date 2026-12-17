@@ -551,9 +551,10 @@ flags and registers them as `web::Data<FeatureFlags>` on the whole application.
 - Gating a route: wrap the feature's scope or resource with
   `mairie360_api_lib::features::feature_gate("<flag>")`, **inside** the `/api` scope, e.g.
   `web::scope("/v1/auth/magic-link").wrap(feature_gate("magic-link"))`. While the flag is off it
-  answers `404` `text/plain` `Not found` before the handler. On a route behind the session JWT the
-  JWT gate runs first, so a disabled feature answers like a path the API does not serve (`401`
-  without a valid token, `404` with one); a public `/auth` route answers `404`. Tests:
+  answers before the handler with exactly what actix answers for a path no route matches (an empty
+  `404`, completed by `default_headers()` like any other), so a disabled feature cannot be told
+  from a path the API does not serve. On a route behind the session JWT the JWT gate runs first
+  (`401` without a valid token, the same `404` with one); a public `/auth` route answers that `404`. Tests:
   `tests/endpoints/mair_1461_feature_flags.rs`. A handler that only changes its behaviour reads
   `web::Data<FeatureFlags>` and asks `is_enabled("<flag>")`.
 - A flag name is lowercase kebab-case and named after the feature, never a ticket number

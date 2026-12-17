@@ -6,9 +6,9 @@ use crate::common::{core_db_url, get_raw_pool, own_db_url};
 use actix_web::{get, http::StatusCode, test, web, App, HttpResponse};
 use auth_api::database::sessions::create_session::CreateSessionQueryView;
 use auth_api::endpoints::session_guard::session_guard;
-use auth_api::endpoints::{config, health, public_config};
+use auth_api::endpoints::{config, headers::default_headers, health, public_config};
 use auth_api::session_jwt::generate_session_jwt;
-use mairie360_api_lib::features::{feature_gate, FeatureFlags, FEATURE_DISABLED_BODY};
+use mairie360_api_lib::features::{feature_gate, FeatureFlags};
 use mairie360_api_lib::password::hash_password;
 use mairie360_api_lib::security::{AuthenticatedUser, JwtMiddleware};
 use mairie360_api_lib::state::AppState;
@@ -38,7 +38,8 @@ async fn secured_probe(user: AuthenticatedUser) -> HttpResponse {
     HttpResponse::Ok().body(format!("feature for {}", user.id))
 }
 
-/// Same wiring as `main.rs` (flags as app data of the whole application, public routes, then the
+/// Same wiring as `main.rs` (flags as app data of the whole application, its default headers,
+/// public routes, then the
 /// `/api` scope behind the JWT and session guards), plus the two gated probes, mounted inside the
 /// scopes their routes would live in.
 macro_rules! init_app {
@@ -49,7 +50,8 @@ macro_rules! init_app {
             None => app,
         };
         test::init_service(
-            app.service(health::health)
+            app.wrap(default_headers())
+                .service(health::health)
                 .configure(public_config)
                 .service(
                     web::scope("/api")
@@ -99,10 +101,10 @@ macro_rules! get {
     }};
 }
 
+/// A hidden feature answers an empty `404`, like a path no route matches.
 fn assert_hidden(answer: &(StatusCode, Option<String>, String)) {
     assert_eq!(answer.0, StatusCode::NOT_FOUND);
-    assert_eq!(answer.1.as_deref(), Some("text/plain; charset=utf-8"));
-    assert_eq!(answer.2, FEATURE_DISABLED_BODY);
+    assert_eq!(answer.2, "");
 }
 
 async fn state() -> web::Data<AppState> {
@@ -186,6 +188,26 @@ async fn mair_1461_a_disabled_feature_answers_404() {
             StatusCode::UNAUTHORIZED
         );
     }
+}
+
+#[actix_web::test]
+async fn mair_1461_a_disabled_feature_looks_like_an_unknown_route() {
+    let state = state().await;
+    let (_, jwt) = signed_in(&state).await;
+    let app = init_app!(state, Some(FeatureFlags::none()));
+    // Same status, body and content type: nothing tells a disabled feature is mounted.
+    let hidden = get!(app, PUBLIC_PROBE, None::<&str>);
+    assert_hidden(&hidden);
+    assert_eq!(
+        hidden,
+        get!(app, "/api/v1/auth/no-such-route/", None::<&str>)
+    );
+    let hidden = get!(app, SECURED_PROBE, Some(&jwt));
+    assert_hidden(&hidden);
+    assert_eq!(hidden, get!(app, "/api/v1/no-such-route/", Some(&jwt)));
+    let hidden = get!(app, SECURED_PROBE, None::<&str>);
+    assert_eq!(hidden.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(hidden, get!(app, "/api/v1/no-such-route/", None::<&str>));
 }
 
 #[actix_web::test]

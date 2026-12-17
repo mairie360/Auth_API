@@ -2822,7 +2822,7 @@ dependencies = [
 [[package]]
 name = "mairie360_api_lib"
 version = "7.3.2"
-source = "git+https://github.com/mairie360/API_lib?branch=claude%2Fbold-maxwell-bhw2le#eb53dcb327bfd56610696ffab09b14bdf4aba384"
+source = "git+https://github.com/mairie360/API_lib?branch=claude%2Fbold-maxwell-bhw2le#dae5bf25b5ec141f9a0b8e111962c5df41a251fa"
 dependencies = [
  "actix-web",
  "anyhow",
