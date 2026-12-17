@@ -129,6 +129,9 @@ services:
       WEBAUTHN_RP_ORIGIN: "http://localhost"
       # Serves Swagger UI and /api-docs/openapi.json (MAIR-424), off in production.
       SWAGGER_ENABLED: "true"
+      # Feature flags (MAIR-1461): every feature on in the local and test stacks; Deploiment sets
+      # `*` in dev and staging and the validated list in prod.
+      FEATURE_FLAGS: "*"
       # E-mails go to the fake Resend (MAIR-522), from no-reply@mairie360.local.
       RESEND_API_KEY: "re_fake_local"
       RESEND_BASE_URL: "http://fake-resend:8080"

@@ -61,6 +61,11 @@ sqlx = { version = "0.9.0", features = ["postgres", "runtime-tokio", "chrono", "
 tracing-subscriber = "0.3.23"
 webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }
 
+# TODO MAIR-1461: drop once API_lib 7.4.0 is released (the `features` module), and bump the
+# `mairie360_api_lib` requirement to it.
+[patch.crates-io]
+mairie360_api_lib = { git = "https://github.com/mairie360/API_lib", branch = "claude/bold-maxwell-bhw2le" }
+
 [profile.dev]
 opt-level = 0
 
