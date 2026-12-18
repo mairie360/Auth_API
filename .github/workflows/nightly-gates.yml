@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: mairie360/CICD
-          ref: bc5b715f09465e02cd19ac39c4104873b9ad5ca4 # v6.2.1
+          ref: 40bc0b182b0ce3f1a1d8ade1e7dcf622d61efbcf # v6.5.1
           path: cicd-repo
           sparse-checkout: actions
       - id: check
