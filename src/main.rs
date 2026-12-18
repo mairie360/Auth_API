@@ -16,6 +16,7 @@ use auth_api::second_factor::SecretCipher;
 use mairie360_api_lib::security::JwtMiddleware;
 
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
+use mairie360_api_lib::features::FeatureFlags;
 use mairie360_api_lib::logging::telemetry::{init_telemetry, TracingLogger};
 use mairie360_api_lib::request_log::{hide_query, restore_query, RedactedRootSpanBuilder};
 use mairie360_api_lib::state::AppState;
@@ -109,6 +110,12 @@ async fn main() -> std::io::Result<()> {
             std::io::Error::other(e)
         })?
         .map(web::Data::new);
+    // Feature flags (MAIR-1461): read once, at startup, since the image is promoted from dev to
+    // prod without a rebuild. The routes of a feature that is off sit behind
+    // `mairie360_api_lib::features::feature_gate` and answer 404.
+    let feature_flags = FeatureFlags::from_env();
+    tracing::info!(feature_flags = %feature_flags, "enabled feature flags");
+    let feature_flags = web::Data::new(feature_flags);
     // Swagger UI and the spec are only served where SWAGGER_ENABLED=true (MAIR-424).
     let swagger = is_swagger_enabled(get_env_var).then(ApiDoc::openapi);
     let host = get_critical_env_var("HOST");
@@ -117,7 +124,8 @@ async fn main() -> std::io::Result<()> {
     let server = HttpServer::new(move || {
         let app = App::new()
             .app_data(data.clone())
-            .app_data(account_emails.clone());
+            .app_data(account_emails.clone())
+            .app_data(feature_flags.clone());
         let app = match &rate_limits {
             Some(limits) => app.app_data(limits.clone()),
             None => app,

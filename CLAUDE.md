@@ -538,6 +538,31 @@ API:
   `401` (Docker needed like the other integration tests); the redaction of logs and spans and
   `init_telemetry` are tested in the lib.
 
+## Feature flags (MAIR-1461)
+
+A feature can ship in the image without being switched on: images are promoted from dev to prod
+without a rebuild, so the flags are read **at startup** from `FEATURE_FLAGS` (the lib's
+`mairie360_api_lib::features`). `main.rs` builds `FeatureFlags::from_env()` once, logs the enabled
+flags and registers them as `web::Data<FeatureFlags>` on the whole application.
+
+- Value: comma-separated flag names, or `*` for every flag; unset or empty = every flag off.
+  Deploiment sets `*` in dev and staging and the validated list in prod; every compose stack sets
+  `FEATURE_FLAGS: "*"` on the `auth` service (`tests/mair_1461_feature_flags_stacks.rs` checks it).
+- Gating a route: wrap the feature's scope or resource with
+  `mairie360_api_lib::features::feature_gate("<flag>")`, **inside** the `/api` scope, e.g.
+  `web::scope("/v1/auth/magic-link").wrap(feature_gate("magic-link"))`. While the flag is off it
+  answers before the handler with exactly what actix answers for a path no route matches (an empty
+  `404`, completed by `default_headers()` like any other), so a disabled feature cannot be told
+  from a path the API does not serve. On a route behind the session JWT the JWT gate runs first
+  (`401` without a valid token, the same `404` with one); a public `/auth` route answers that `404`. Tests:
+  `tests/endpoints/mair_1461_feature_flags.rs`. A handler that only changes its behaviour reads
+  `web::Data<FeatureFlags>` and asks `is_enabled("<flag>")`.
+- A flag name is lowercase kebab-case and named after the feature, never a ticket number
+  (`feature_gate` panics on an invalid name when the app is built), and it must be declared in
+  Deploiment's `features.yaml`, or prod never turns it on.
+- The routes of a disabled feature stay in the OpenAPI document; remove the flag (and the gate)
+  once the feature is validated everywhere.
+
 ## CI
 
 `.github/workflows/cicd.yml` delegates to the reusable `mairie360/CICD` workflow (`APIs_cicd.yml`) on every
