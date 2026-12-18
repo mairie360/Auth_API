@@ -2821,8 +2821,9 @@ dependencies = [
 
 [[package]]
 name = "mairie360_api_lib"
-version = "7.3.2"
-source = "git+https://github.com/mairie360/API_lib?branch=claude%2Fbold-maxwell-bhw2le#dae5bf25b5ec141f9a0b8e111962c5df41a251fa"
+version = "7.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3d9f7ef8f522e7dc4588055b8221febde9f4d4e4c73ed2c9caf12cb6fd10de7"
 dependencies = [
  "actix-web",
  "anyhow",
