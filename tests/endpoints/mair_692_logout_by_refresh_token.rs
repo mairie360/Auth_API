@@ -277,7 +277,9 @@ async fn mair_692_overlapping_logouts_both_get_the_session_to_publish() {
     );
     let db = state.clone();
     let second = tokio::spawn(async move { db.get_smart_db().fetch_all::<Uuid, _>(&view).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // Wait until the second logout really waits on the row lock (5 s at most), instead of
+    // sleeping: on a loaded runner the task may not have sent its query yet.
+    wait_for_a_lock_wait(&raw).await;
     assert!(
         !second.is_finished(),
         "the second logout waits for the first one"
@@ -293,4 +295,22 @@ async fn mair_692_overlapping_logouts_both_get_the_session_to_publish() {
             .await
             .unwrap();
     assert_eq!(revoked_at, first_revoked_at);
+}
+
+/// Waits until a session of the test database waits on a lock; fails after 5 s.
+async fn wait_for_a_lock_wait(raw: &sqlx::PgPool) {
+    for _ in 0..100 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(raw)
+        .await
+        .unwrap();
+        if waiting >= 1 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the second logout never waited on the session row lock");
 }
