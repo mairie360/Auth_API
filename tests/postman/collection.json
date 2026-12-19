@@ -11995,6 +11995,55 @@
           ]
         },
         {
+          "name": "MAIR-1201 A password containing the local part of the e-mail address is refused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Token",
+                "value": "{{internalToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/internal/v1/passwords/hash",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "internal",
+                "v1",
+                "passwords",
+                "hash"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"Clef-Guichet.Accueil-2026\",\n  \"first_name\": \"Ines\",\n  \"last_name\": \"Interne\",\n  \"email\": \"guichet.accueil@mairie360.test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('The rule is named', () => pm.expect(pm.response.text()).to.include('e-mail address'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "MAIR-1237 A compliant password is hashed with argon2id",
           "request": {
             "method": "POST",

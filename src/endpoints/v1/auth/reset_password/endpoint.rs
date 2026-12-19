@@ -373,7 +373,7 @@ async fn reset_password_trigger(
         ),
         (
             status = 400,
-            description = "Malformed JSON body, missing field, `token` or `device_info` longer than 512 characters or containing a control character, or `new_password` shorter than 12 characters, longer than 255 characters, containing a control character, a commonly used password or containing the account's first name or last name.",
+            description = "Malformed JSON body, missing field, `token` or `device_info` longer than 512 characters or containing a control character, or `new_password` shorter than 12 characters, longer than 255 characters, containing a control character, a commonly used password or containing the account's first name, last name or e-mail address (its local part).",
             body = String,
             content_type = "text/plain",
             example = json!("Invalid `new_password`: must be at least 12 characters")

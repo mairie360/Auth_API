@@ -73,7 +73,7 @@ fn db_failure(context: &str, e: &mairie360_api_lib::error::ApiLibError) -> Inter
     path = "/passwords/hash",
     summary = "Hash a password for the business API",
     description = "Applies the password policy (at least 12 characters, not a commonly used \
-                   password, not containing the first name or last name given) and returns the \
+                   password, not containing the first name, last name or e-mail address (local part) given, each optional) and returns the \
                    argon2id hash to store. The business API calls it when an administrator \
                    creates an account or sets a password; the password is never stored nor logged \
                    here.",
