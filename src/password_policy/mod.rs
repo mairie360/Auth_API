@@ -1,7 +1,8 @@
 //! Password policy of the accounts (MAIR-757).
 //!
 //! It follows the CNIL 2022 recommendation for a password used alone: at least [`MIN_LENGTH`] characters with no character-class rule, not one
-//! of the most common passwords, and not built on the account's own identity.
+//! of the most common passwords, and not built on the account's own identity (first name, last name,
+//! local part of the e-mail address).
 //!
 //! [`crate::endpoints::validation::check_password`] applies the length and the common-password
 //! rules to every route that sets a password; the identity rule needs the account and is applied
@@ -44,14 +45,15 @@ pub struct Identity<'a> {
 
 /// The part of the account's identity that `password` contains, whatever the case.
 ///
-/// `"first name"` or `"last name"`, `None` when it contains neither. The e-mail address is not
-/// looked for: a password may contain its local part.
+/// `"first name"`, `"last name"` or `"e-mail address"` (its local part, before the `@`), `None`
+/// when it contains none of them (MAIR-757, restored by MAIR-1201).
 #[must_use]
 pub fn identity_fragment(password: &str, identity: Identity<'_>) -> Option<&'static str> {
     let password = password.to_lowercase();
     [
         (identity.first_name, "first name"),
         (identity.last_name, "last name"),
+        (email_local_part(identity.email), "e-mail address"),
     ]
     .into_iter()
     .find(|(fragment, _)| {
@@ -59,6 +61,11 @@ pub fn identity_fragment(password: &str, identity: Identity<'_>) -> Option<&'sta
         fragment.chars().count() >= MIN_FRAGMENT_LENGTH && password.contains(&fragment)
     })
     .map(|(_, name)| name)
+}
+
+/// The part of `email` before its last `@` (the whole value when it has none).
+fn email_local_part(email: &str) -> &str {
+    email.rsplit_once('@').map_or(email, |(local, _)| local)
 }
 
 #[cfg(test)]
@@ -107,21 +114,42 @@ mod tests {
     }
 
     #[test]
-    fn mair_1183_the_email_local_part_is_no_longer_refused() {
+    fn mair_1201_the_email_local_part_is_refused_whatever_its_case() {
         let agent = Identity {
             email: "accueil.agent@mairie.fr",
             first_name: "Jean",
             last_name: "Dupont",
         };
-        assert_eq!(identity_fragment("clef_ACCUEIL.agent_2026", agent), None);
+        assert_eq!(
+            identity_fragment("clef_ACCUEIL.agent_2026", agent),
+            Some("e-mail address")
+        );
+        assert_eq!(
+            identity_fragment("accueil.agent-velo-2026", agent),
+            Some("e-mail address")
+        );
+        // Only the whole local part counts, not its pieces nor the domain.
         assert_eq!(identity_fragment("clef_accueil_2026", agent), None);
+        assert_eq!(identity_fragment("velo-mairie.fr-2026", agent), None);
         assert_eq!(
             identity_fragment("accueil.agent-jean", agent),
             Some("first name")
         );
-        assert_eq!(
-            identity_fragment("accueil.agent-dupont", agent),
-            Some("last name")
-        );
+    }
+
+    #[test]
+    fn mair_1201_a_short_or_missing_local_part_is_not_looked_for() {
+        let short = Identity {
+            email: "ab@mairie.fr",
+            first_name: "Camille",
+            last_name: "Lefebvre",
+        };
+        assert_eq!(identity_fragment("velo-ab-riviere", short), None);
+        let none = Identity {
+            email: "",
+            first_name: "Camille",
+            last_name: "Lefebvre",
+        };
+        assert_eq!(identity_fragment("velo-riviere-2026", none), None);
     }
 }

@@ -84,6 +84,18 @@ fn hash_request(password: &str) -> test::TestRequest {
     )
 }
 
+fn hash_request_for(email: &str, password: &str) -> test::TestRequest {
+    internal_post(
+        "/passwords/hash",
+        &json!({
+            "password": password,
+            "first_name": "Dominique",
+            "last_name": "Fontaine",
+            "email": email,
+        }),
+    )
+}
+
 /// Stores the account as the business API does once it has the hash, past its first connection.
 async fn insert_account(raw: &PgPool, email: &str, hash: Option<&str>) -> i32 {
     sqlx::query_scalar(
@@ -176,7 +188,7 @@ async fn mair_1237_internal_routes_are_not_reachable_under_the_public_prefix() {
     }
 }
 
-/// MAIR-757 / MAIR-1183: the policy the administration applies when it sets a password.
+/// MAIR-757 / MAIR-1201: the policy the administration applies when it sets a password.
 #[tokio::test]
 async fn mair_1237_hash_applies_the_password_policy_and_names_the_rule() {
     let state = state().await;
@@ -191,6 +203,16 @@ async fn mair_1237_hash_applies_the_password_policy_and_names_the_rule() {
         let (status, body) = call!(app, hash_request(&password));
         assert_eq!(status, StatusCode::BAD_REQUEST, "{rule}: {body}");
         assert!(body.contains(rule), "{rule}: {body}");
+    }
+    // MAIR-1201: the local part of the e-mail address given is refused, whatever its case.
+    let email = format!("{local}@mairie360.test");
+    for password in [
+        format!("Clef_{local}_2026"),
+        format!("{}-Velo", local.to_uppercase()),
+    ] {
+        let (status, body) = call!(app, hash_request_for(&email, &password));
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("e-mail address"), "{body}");
     }
     // Without an identity only the length and common-password rules apply.
     let (status, body) = call!(
@@ -212,10 +234,9 @@ async fn mair_1237_a_hashed_password_signs_in_and_is_verified() {
     let app = init_app!(state, Some(internal_token()));
     let local = local_part();
     let email = format!("{local}@mairie360.test");
-    // A password may contain the local part of the e-mail address (MAIR-1183).
-    let password = format!("Clef_{local}_2026");
+    let password = format!("Clef-Velo-Riviere-{}", &local[5..]);
 
-    let (status, body) = call!(app, hash_request(&password));
+    let (status, body) = call!(app, hash_request_for(&email, &password));
     assert_eq!(status, StatusCode::OK, "{body}");
     let hash = serde_json::from_str::<Value>(&body).unwrap()["hash"]
         .as_str()

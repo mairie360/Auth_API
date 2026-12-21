@@ -23,6 +23,9 @@ pub struct HashPasswordView {
     /// Last name of the account: the password must not contain it.
     #[schema(example = "Dupont")]
     last_name: Option<String>,
+    /// E-mail address of the account: the password must not contain its local part (MAIR-1201).
+    #[schema(example = "jean.dupont@mairie.fr")]
+    email: Option<String>,
 }
 
 impl HashPasswordView {
@@ -39,7 +42,7 @@ impl Validate for HashPasswordView {
             "password",
             &self.password,
             Identity {
-                email: "",
+                email: self.email.as_deref().unwrap_or_default(),
                 first_name: self.first_name.as_deref().unwrap_or_default(),
                 last_name: self.last_name.as_deref().unwrap_or_default(),
             },

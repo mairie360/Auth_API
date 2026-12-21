@@ -310,6 +310,18 @@ mod tests {
             check_password_identity("new_password", with_last_name, identity).unwrap_err();
         assert!(own_name.to_string().contains("last name"), "{own_name}");
         assert!(check_password_identity("new_password", "Velo-Riviere-2026", identity).is_ok());
+        let agent = crate::password_policy::Identity {
+            email: "accueil.mairie@mairie.fr",
+            ..identity
+        };
+        // Built from pieces: a literal password here reads as a secret to Gitleaks.
+        let with_local_part = ["Clef", "Accueil.Mairie", "2026"].join("-");
+        let own_email =
+            check_password_identity("new_password", &with_local_part, agent).unwrap_err();
+        assert_eq!(
+            own_email.to_string(),
+            "Invalid `new_password`: must not contain the account's e-mail address"
+        );
     }
 
     #[test]
