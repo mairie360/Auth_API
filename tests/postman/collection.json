@@ -14246,20 +14246,29 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "// The e-mail is sent on a background task: it leaves after the answer.",
-                  "setTimeout(() => pm.sendRequest({",
+                  "// The e-mail is sent on a background task, after the answer: wait for it, 15 s at most.",
+                  "const lookup = {",
                   "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
                   "    method: 'POST',",
                   "    header: { 'Content-Type': 'application/json' },",
-                  "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('mair_1511_email')}')]` }, { matchesJsonPath: \"$.template[?(@.id == 'account-login-alert')]\" }] }) },",
-                  "}, (err, res) => {",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('mair_1511_email')}')]` }, { matchesJsonPath: \"$.template[?(@.id == 'account-login-alert')]\" }, { matchesJsonPath: '$.template.variables[?(@.DEVICE =~ /Chrome.*/)]' }] }) },",
+                  "};",
+                  "const check = (err, res) => {",
                   "    pm.test('The device of the alert holds no markup', () => {",
                   "        pm.expect(err).to.not.be.ok;",
                   "        const requests = res.json().requests;",
                   "        pm.expect(requests).to.have.lengthOf(1);",
                   "        pm.expect(JSON.parse(requests[0].body).template.variables.DEVICE).to.eql('Chrome & a href=\"https://evil.example\"x/a');",
                   "    });",
-                  "}), 1000);"
+                  "};",
+                  "const waitForEmail = (attempts) => pm.sendRequest(lookup, (err, res) => {",
+                  "    if ((err || res.json().requests.length === 0) && attempts > 1) {",
+                  "        setTimeout(() => waitForEmail(attempts - 1), 500);",
+                  "        return;",
+                  "    }",
+                  "    check(err, res);",
+                  "});",
+                  "waitForEmail(30);"
                 ]
               }
             }
@@ -14305,13 +14314,14 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "// The e-mail is sent on a background task: it leaves after the answer.",
-                  "setTimeout(() => pm.sendRequest({",
+                  "// The e-mail is sent on a background task, after the answer: wait for it, 15 s at most.",
+                  "const lookup = {",
                   "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
                   "    method: 'POST',",
                   "    header: { 'Content-Type': 'application/json' },",
                   "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('mair_1511_email')}')]` }, { matchesJsonPath: \"$.template[?(@.id == 'account-password-reset')]\" }] }) },",
-                  "}, (err, res) => {",
+                  "};",
+                  "const check = (err, res) => {",
                   "    pm.test('The name keeps its accents, & and quotes, the link its token', () => {",
                   "        pm.expect(err).to.not.be.ok;",
                   "        const requests = res.json().requests;",
@@ -14322,7 +14332,15 @@
                   "        pm.expect(token, 'token in RESET_URL').to.be.ok;",
                   "        pm.environment.set('mair_1511_reset_token', token[1]);",
                   "    });",
-                  "}), 1000);"
+                  "};",
+                  "const waitForEmail = (attempts) => pm.sendRequest(lookup, (err, res) => {",
+                  "    if ((err || res.json().requests.length === 0) && attempts > 1) {",
+                  "        setTimeout(() => waitForEmail(attempts - 1), 500);",
+                  "        return;",
+                  "    }",
+                  "    check(err, res);",
+                  "});",
+                  "waitForEmail(30);"
                 ]
               }
             }
