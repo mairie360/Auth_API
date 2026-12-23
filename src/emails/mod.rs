@@ -11,6 +11,7 @@ mod invitation;
 mod login_alert;
 mod passkey_changed;
 mod password_reset;
+mod plain_text;
 mod session_alert;
 
 pub use account_emails::{AccountEmails, PUBLIC_URL};

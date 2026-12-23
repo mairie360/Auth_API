@@ -1,6 +1,7 @@
-use mairie360_api_lib::email::{MailerError, ResendMailer, TemplateMailer};
+use mairie360_api_lib::email::{EmailTemplate, MailerError, ResendMailer, TemplateMailer};
 use mairie360_api_lib::env_manager::get_env_var;
 
+use super::plain_text::PlainText;
 use super::{
     AccountInvitationEmail, EmailChangeConfirmationEmail, EmailChangedEmail, LoginAlertEmail,
     PasskeyChange, PasskeyChangedEmail, PasswordResetEmail,
@@ -119,6 +120,11 @@ impl AccountEmails {
         format!("{}/confirm-email?token={token}", self.public_url)
     }
 
+    /// Every e-mail of this type leaves through here, its variables without markup ([`PlainText`]).
+    async fn send<T: EmailTemplate + Sync>(&self, to: &str, email: &T) -> Result<(), MailerError> {
+        self.mailer.send(to, &PlainText(email)).await.map(|_| ())
+    }
+
     /// Sends the confirmation link of an e-mail change to the NEW address.
     ///
     /// # Errors
@@ -137,7 +143,7 @@ impl AccountEmails {
             expire_minutes: EMAIL_CHANGE_TTL_SECONDS / 60,
             mairie_name: self.mairie_name.clone(),
         };
-        self.mailer.send(new_email, &email).await.map(|_| ())
+        self.send(new_email, &email).await
     }
 
     /// Tells the OLD address that the account now uses `new_email`.
@@ -157,7 +163,7 @@ impl AccountEmails {
             date: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             mairie_name: self.mairie_name.clone(),
         };
-        self.mailer.send(old_email, &email).await.map(|_| ())
+        self.send(old_email, &email).await
     }
 
     /// Sends the password reset e-mail to `to`.
@@ -177,7 +183,7 @@ impl AccountEmails {
             expire_minutes: FORGOT_PASSWORD_TTL_SECONDS / 60,
             mairie_name: self.mairie_name.clone(),
         };
-        self.mailer.send(to, &email).await.map(|_| ())
+        self.send(to, &email).await
     }
 
     /// Sends the invitation e-mail of an account an administrator created: a link to the password
@@ -198,7 +204,7 @@ impl AccountEmails {
             expire_days: INVITATION_TTL_SECONDS / (24 * 60 * 60),
             mairie_name: self.mairie_name.clone(),
         };
-        self.mailer.send(to, &email).await.map(|_| ())
+        self.send(to, &email).await
     }
 
     /// Sends the security e-mail about a passkey added or removed (MAIR-810).
@@ -224,7 +230,7 @@ impl AccountEmails {
             ip_address: ip_address.to_string(),
             mairie_name: self.mairie_name.clone(),
         };
-        self.mailer.send(to, &email).await.map(|_| ())
+        self.send(to, &email).await
     }
 
     /// Sends the sign-in alert of an account that turned it on (MAIR-823).
@@ -246,7 +252,7 @@ impl AccountEmails {
             date: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             mairie_name: self.mairie_name.clone(),
         };
-        self.mailer.send(to, &email).await.map(|_| ())
+        self.send(to, &email).await
     }
 
     /// Sends the stolen-session alert to the agent (MAIR-773, `account-session-alert`).
@@ -272,7 +278,7 @@ impl AccountEmails {
             change_password_url: self.change_password_url(),
             mairie_name: self.mairie_name.clone(),
         };
-        self.mailer.send(to, &email).await.map(|_| ())
+        self.send(to, &email).await
     }
 
     /// Sends the stolen-session alert of `agent_name` to an administrator (MAIR-773,
@@ -301,6 +307,6 @@ impl AccountEmails {
             journal_url: self.journal_url(agent_id),
             mairie_name: self.mairie_name.clone(),
         };
-        self.mailer.send(to, &email).await.map(|_| ())
+        self.send(to, &email).await
     }
 }
