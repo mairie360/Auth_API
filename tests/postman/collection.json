@@ -14012,6 +14012,388 @@
       ]
     },
     {
+      "name": "Account e-mails without markup (MAIR-1511)",
+      "item": [
+        {
+          "name": "MAIR-1511 Pre-request: a fresh e-mail for the agent",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('mair_1511_email', `newman.markup.${Date.now()}@mairie360.test`);",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MAIR-1511 An administrator creates an agent whose first name holds & and quotes",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{coreUrl}}/api/v1/admin/users/",
+              "host": [
+                "{{coreUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "users",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Zoé & \\\"Léa\\\"\",\n  \"last_name\": \"Markup\",\n  \"email\": \"{{mair_1511_email}}\",\n  \"password\": \"Provisional!123\",\n  \"phone_number\": \"0612345678\",\n  \"phone_country\": \"FR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.sendRequest({",
+                  "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
+                  "    method: 'POST',",
+                  "    header: { 'Content-Type': 'application/json' },",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('mair_1511_email')}')]` }, { matchesJsonPath: \"$.template[?(@.id == 'account-invitation')]\" }] }) },",
+                  "}, (err, res) => {",
+                  "    pm.test('The invitation e-mail carries a token', () => {",
+                  "        pm.expect(err).to.not.be.ok;",
+                  "        const email = JSON.parse(res.json().requests[0].body);",
+                  "        const token = /[?&]token=([0-9a-f-]{36})/.exec(email.template.variables.SET_PASSWORD_URL);",
+                  "        pm.expect(token, 'token in SET_PASSWORD_URL').to.be.ok;",
+                  "        pm.environment.set('mair_1511_invitation', token[1]);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MAIR-1511 The invitation opens the agent's session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "reset_password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{mair_1511_invitation}}\",\n  \"new_password\": \"Chosen!Pass456\",\n  \"device_info\": \"newman-1511\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.environment.set('mair_1511_jwt', pm.response.headers.get('Authorization').replace(/^Bearer /, ''));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MAIR-1511 The agent turns the sign-in alert on",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mair_1511_jwt}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{coreUrl}}/api/v1/user/me/notifications/",
+              "host": [
+                "{{coreUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "user",
+                "me",
+                "notifications",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login_alerts\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('The alert is on', () => pm.expect(pm.response.json().login_alerts).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MAIR-1511 A sign-in from a device holding markup e-mails an alert without it",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{mair_1511_email}}\",\n  \"password\": \"Chosen!Pass456\",\n  \"device_info\": \"Chrome & <a href=\\\"https://evil.example\\\">x</a>\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "// The e-mail is sent on a background task, after the answer: wait for it, 15 s at most.",
+                  "const lookup = {",
+                  "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
+                  "    method: 'POST',",
+                  "    header: { 'Content-Type': 'application/json' },",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('mair_1511_email')}')]` }, { matchesJsonPath: \"$.template[?(@.id == 'account-login-alert')]\" }, { matchesJsonPath: '$.template.variables[?(@.DEVICE =~ /Chrome.*/)]' }] }) },",
+                  "};",
+                  "const check = (err, res) => {",
+                  "    pm.test('The device of the alert holds no markup', () => {",
+                  "        pm.expect(err).to.not.be.ok;",
+                  "        const requests = res.json().requests;",
+                  "        pm.expect(requests).to.have.lengthOf(1);",
+                  "        pm.expect(JSON.parse(requests[0].body).template.variables.DEVICE).to.eql('Chrome & a href=\"https://evil.example\"x/a');",
+                  "    });",
+                  "};",
+                  "const waitForEmail = (attempts) => pm.sendRequest(lookup, (err, res) => {",
+                  "    if ((err || res.json().requests.length === 0) && attempts > 1) {",
+                  "        setTimeout(() => waitForEmail(attempts - 1), 500);",
+                  "        return;",
+                  "    }",
+                  "    check(err, res);",
+                  "});",
+                  "waitForEmail(30);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MAIR-1511 A forgotten password e-mails the name as typed and a valid link",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/forgot_password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "forgot_password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{mair_1511_email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "// The e-mail is sent on a background task, after the answer: wait for it, 15 s at most.",
+                  "const lookup = {",
+                  "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
+                  "    method: 'POST',",
+                  "    header: { 'Content-Type': 'application/json' },",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('mair_1511_email')}')]` }, { matchesJsonPath: \"$.template[?(@.id == 'account-password-reset')]\" }] }) },",
+                  "};",
+                  "const check = (err, res) => {",
+                  "    pm.test('The name keeps its accents, & and quotes, the link its token', () => {",
+                  "        pm.expect(err).to.not.be.ok;",
+                  "        const requests = res.json().requests;",
+                  "        pm.expect(requests).to.have.lengthOf(1);",
+                  "        const { variables } = JSON.parse(requests[0].body).template;",
+                  "        pm.expect(variables.USER_FIRST_NAME).to.eql('Zoé & \"Léa\"');",
+                  "        const token = /^https?:\\/\\/[^<>]+\\/reset-password\\?token=([0-9a-f-]{36})$/.exec(variables.RESET_URL);",
+                  "        pm.expect(token, 'token in RESET_URL').to.be.ok;",
+                  "        pm.environment.set('mair_1511_reset_token', token[1]);",
+                  "    });",
+                  "};",
+                  "const waitForEmail = (attempts) => pm.sendRequest(lookup, (err, res) => {",
+                  "    if ((err || res.json().requests.length === 0) && attempts > 1) {",
+                  "        setTimeout(() => waitForEmail(attempts - 1), 500);",
+                  "        return;",
+                  "    }",
+                  "    check(err, res);",
+                  "});",
+                  "waitForEmail(30);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MAIR-1511 The link of the e-mail sets a new password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "reset_password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{mair_1511_reset_token}}\",\n  \"new_password\": \"Another!Pass789\",\n  \"device_info\": \"newman-1511\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Cleanup of the second account",
       "description": "The second plain account (`other_user_id`, `jwt_other`) carries the refusal cases of every folder, so it is archived last: archived earlier, its JWT answered 404 instead of the 403 those cases check.",
       "item": [

@@ -148,7 +148,9 @@ without it). The sender is always `no-reply@<EMAIL_DOMAIN>`. Variables: `RESEND_
 and `admin-session-alert` (a refresh token used again queues an alert, delivered right away and by
 the sweep `session_alerts::spawn_sweeper`, which claims rows with `SKIP LOCKED`: the business API
 may run the same sweep). The compose stacks run a fake Resend (WireMock, `tests/fake-resend/`)
-reached through `RESEND_BASE_URL`.
+reached through `RESEND_BASE_URL`. Resend inserts the variables unescaped in the HTML: `AccountEmails::send`,
+the only way out for every e-mail, removes `<` and `>` from all of them (`emails::plain_text`, MAIR-1511;
+the business API has the same wrapper). They are never escaped, a variable may also be in the subject.
 
 ## Tests
 
